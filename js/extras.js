@@ -1,10 +1,11 @@
-// 愛心、外框與「新功能介紹」的畫面與流程。
+// 愛心、外框與「系統更新」小視窗的流程（更新內容在 changelog.js）。
 // 資料規則都在後端（supabase/schema.sql／backend-local.js）；這裡只負責畫面。
 
 import { icon } from './icons.js';
 import { dayKey } from './dates.js';
 import { esc, toast, openModal, confirmDialog, avatar, setBusy } from './ui.js';
-import { FRAMES, ACHIEVEMENT_FRAMES, getFrame } from './frames.js';
+import { FRAMES, getFrame } from './frames.js';
+import { showUpdateNotice } from './changelog.js';
 
 let S = null;          // app 的 state（state.me、state.backend…）
 let rerender = () => {};
@@ -165,10 +166,10 @@ export function claimFrames() {
   return claiming;
 }
 
-/** 打開 App（或登入、註冊）後：先領成就，再（第一次時）顯示新功能介紹，最後依序問要不要換上新外框 */
+/** 打開 App（或登入）後：先領成就，再（更新後第一次打開時）顯示「系統更新」小視窗，最後依序問要不要換上新外框 */
 export async function startupExtras() {
   const ids = await claimRaw();
-  if (S.framesOk !== false && S.heartsOk !== false) await enqueue(showWhatsNew);
+  await enqueue(showUpdateNotice);
   queueUnlocks(ids);
 }
 
@@ -278,71 +279,4 @@ export async function openFramePicker() {
     }
   });
   return m;
-}
-
-// ════════════════════════════════════════════════════════════════
-//  新功能介紹（更新後第一次打開，每台裝置一次）
-// ════════════════════════════════════════════════════════════════
-
-const WN_KEY = 'artday.whatsnew.v-hearts-frames';
-const wnSeen = () => { try { return !!localStorage.getItem(WN_KEY); } catch { return false; } };
-const wnMark = () => { try { localStorage.setItem(WN_KEY, '1'); } catch { /* 存不了就算了 */ } };
-
-const sample = (frame) => avatar({ username: 'artday', displayName: S?.me?.displayName || '畫', avatar: S?.me?.avatar || null, frame }, 56);
-
-function showWhatsNew() {
-  if (wnSeen() || !S?.me) return Promise.resolve();
-  wnMark();
-  return new Promise((resolve) => {
-    const pages = [
-      `<div class="wn-art wn-heart">${icon('heart', 64)}<i></i><i></i><i></i></div>
-       <h3>按愛心</h3>
-       <p>看到喜歡的畫，在朋友的畫上點一下 <b>❤</b>。</p>
-       <p class="muted">你收到的愛心只有你自己看得到，攢起來還可以買外框喔。</p>`,
-      `<div class="wn-art wn-frames">${['peach', 'rainbow', 'cat'].map(sample).join('')}</div>
-       <h3>頭像外框</h3>
-       <p>到「我的」→「更換外框」，幫頭像戴上圓圓的外框。</p>
-       <p class="muted">一共 20 款：用愛心購買（❤ 3、10、30），或完成成就免費解鎖。</p>`,
-      `<h3>成就外框</h3>
-       <ul class="wn-list">${ACHIEVEMENT_FRAMES.map((f) => `<li>${sample(f.id).replace('--size:56px', '--size:40px')}<span><b>${esc(f.name)}</b><small>${esc(f.short)}</small></span></li>`).join('')}</ul>`,
-    ];
-    let i = 0;
-    const m = openModal({
-      title: '新功能',
-      className: 'modal-small wn-modal',
-      onClose: resolve,
-      content: `<div class="wn" role="group" aria-roledescription="輪播">
-        <div class="wn-pages" aria-live="polite">${pages.map((p, k) => `<section class="wn-page${k ? ' off' : ''}" data-page="${k}" ${k ? 'aria-hidden="true"' : ''}>${p}</section>`).join('')}</div>
-        <div class="wn-dots" aria-hidden="true">${pages.map((_, k) => `<i class="${k ? '' : 'on'}"></i>`).join('')}</div>
-        <div class="modal-foot wn-foot">
-          <button class="btn btn-ghost" data-close>略過</button>
-          <button class="btn" data-prev hidden>上一頁</button>
-          <button class="btn btn-primary" data-next autofocus>下一頁</button>
-        </div></div>`,
-    });
-    const root = m.body;
-    const next = root.querySelector('[data-next]');
-    const prev = root.querySelector('[data-prev]');
-    const go = (k) => {
-      i = Math.max(0, Math.min(pages.length - 1, k));
-      root.querySelectorAll('.wn-page').forEach((p, n) => { p.classList.toggle('off', n !== i); p.setAttribute('aria-hidden', String(n !== i)); });
-      root.querySelectorAll('.wn-dots i').forEach((d, n) => d.classList.toggle('on', n === i));
-      prev.hidden = i === 0;
-      next.textContent = i === pages.length - 1 ? '開始逛逛' : '下一頁';
-    };
-    next.addEventListener('click', () => { if (i === pages.length - 1) m.close(); else go(i + 1); });
-    prev.addEventListener('click', () => go(i - 1));
-    let x0 = null;
-    root.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
-    root.addEventListener('touchend', (e) => {
-      if (x0 === null) return;
-      const dx = e.changedTouches[0].clientX - x0;
-      x0 = null;
-      if (Math.abs(dx) > 45) go(i + (dx < 0 ? 1 : -1));
-    });
-    m.el.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight') go(i + 1);
-      else if (e.key === 'ArrowLeft') go(i - 1);
-    });
-  });
 }

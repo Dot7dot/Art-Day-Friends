@@ -8,11 +8,12 @@ import * as imgCache from './image-cache.js';
 import { processImage, cloudCopy, makeThumb, dataURLToBlob, makeAvatar } from './imaging.js';
 import { icon } from './icons.js';
 import { dayKey, addDays, dayParts, formatDayLong, formatDayShort, formatTime, formatAgo, shareEnd, formatRemaining } from './dates.js';
-import { esc, toast, openModal, confirmDialog, avatar, uuid, debounce, copyText, downloadBlob, setBusy } from './ui.js';
+import { esc, toast, openModal, confirmDialog, avatar, uuid, copyText, downloadBlob, setBusy } from './ui.js';
 import { openSketchPad } from './sketch.js';
 import { ANIMALS, checkRecoveryInput, SCHOOL_MAX, MSG as RECOVERY_MSG } from './recovery.js';
 import { openDrawingModal, commentHtml, replyTarget } from './drawing-modal.js';
 import { initExtras, startupExtras, claimFrames, heartBtn, heartsOn, loadLiked, toggleHeart, paintHearts, loadMyHearts, heartsLineHtml, framesOn, openFramePicker } from './extras.js';
+import { openChangelog, markUpdateSeen } from './changelog.js';
 import { cameraMode, openCameraModal } from './camera.js';
 import { isIOS, isAndroid, isMobileDevice, isStandalone, albumName, toFile, saveToAlbum, savedMessage, canShareFiles, downloadFiles, getAutoSave, setAutoSave, requestPersistOnce } from './album.js';
 
@@ -29,6 +30,7 @@ const state = {
   incoming: 0,
   unread: 0,       // 沒讀的通知（戳 + 回覆），顯示在「我的」
   notifOk: null,   // 資料庫有通知功能嗎（null = 還不知道，false = 還沒更新 schema.sql）
+  textOk: null,    // 資料庫有文字貼文嗎（null = 還不知道，false = 還沒更新 schema.sql）
   badgeFor: null,
   poked: new Map(), // 這次使用期間已經戳過的人 → 時間（毫秒）
   maintainedDay: null,
@@ -166,10 +168,13 @@ const endOf = (d) => d.sharedUntil || shareEnd(d.createdAt);
 /** 雲端副本還在分享（或還來得及上傳）嗎？ */
 const sharing = (d, now = Date.now()) => d.cloud !== 'local' && endOf(d) > now;
 
-/** 最近幾天的本機畫（24 小時內的畫最多跨到昨天，多抓一點保險） */
-const recentMine = async () => (await archive.drawingsInRange(state.me.id, addDays(dayKey(), -3), '9999-99-99')).sort((a, b) => a.createdAt - b.createdAt);
+/** 最近幾天的本機貼文（圖片＋文字；24 小時內的貼文最多跨到昨天，多抓一點保險） */
+const recentMineAll = async () => (await archive.drawingsInRange(state.me.id, addDays(dayKey(), -3), '9999-99-99', { kind: 'all' })).sort((a, b) => a.createdAt - b.createdAt);
 
-/** 目前還在分享中的畫（不分哪一天） */
+/** 最近幾天的本機圖片貼文 */
+const recentMine = async () => (await recentMineAll()).filter(archive.isImagePost);
+
+/** 目前還在分享中的圖片（不分哪一天；雲端張數上限只算圖片） */
 const sharingMine = async () => (await recentMine()).filter((d) => sharing(d));
 
 /** 分享期限到了的畫，在本機標成「僅本機」（按建立時間，不看日期） */
@@ -475,7 +480,7 @@ function renderAuth() {
     slot.innerHTML = `<div class="import-card" role="status">
       <span class="rule-ico">${icon('upload')}</span>
       <div class="import-card-main">
-        <p class="import-card-title">${who}共 <b>${meta.drawings}</b> 張畫、<b>${meta.notes}</b> 篇文字</p>
+        <p class="import-card-title">${who}共 <b>${meta.drawings}</b> 張畫、<b>${(meta.notes || 0) + (meta.texts || 0)}</b> 篇文字</p>
         <p class="field-hint">登入或註冊後，會自動匯入到你的帳號（只存在這台裝置）。</p>
         <div class="btn-row">
           <button type="button" class="btn btn-small ${mode === 'login' ? 'btn-primary' : ''}" data-pending-go="login">登入</button>
@@ -500,7 +505,7 @@ function renderAuth() {
     if (!file) return;
     try {
       const { data, summary } = archive.parseBackup(await file.text());
-      if (!summary.drawings && !summary.notes) throw new Error('這份存檔裡沒有可以匯入的畫或文字');
+      if (!summary.drawings && !summary.notes && !summary.texts) throw new Error('這份存檔裡沒有可以匯入的畫或文字');
       await pending.savePending(data, summary);
       paintPending(await pending.getPendingMeta());
     } catch (ex) {
@@ -568,7 +573,7 @@ async function importPending(user, meta) {
   try {
     const data = await pending.getPendingData();
     if (!data) { await pending.clearPending(); return; }
-    const added = await archive.importArchive(user.id, data, {
+    const { added, texts: addedTexts } = await archive.importArchive(user.id, data, {
       makeThumb, dataURLToBlob,
       onProgress: big ? (done, total) => {
         bar.style.width = `${total ? Math.round((done / total) * 100) : 100}%`;
@@ -577,7 +582,7 @@ async function importPending(user, meta) {
     });
     await pending.clearPending();
     m?.close(true);
-    toast(added ? `已匯入 ${added} 張畫${meta.notes ? `、${meta.notes} 篇文字` : ''}` : '沒有新的畫需要匯入（都已經在日曆裡了）');
+    toast(added || addedTexts ? `已匯入 ${[added && `${added} 張畫`, addedTexts && `${addedTexts} 則文字貼文`, meta.notes && `${meta.notes} 篇文字記錄`].filter(Boolean).join('、')}` : '沒有新的內容需要匯入（都已經在日曆裡了）');
     return true;
   } catch (ex) {
     console.warn(ex);
@@ -610,6 +615,7 @@ function showRecoveryStep() {
       try { state.me = await state.backend.updateProfile({ sharePublic: box.checked }); } catch (e) { console.warn(e); }
     }
     if (canShare) markRecoCardSeen();
+    markUpdateSeen(); // 新註冊的使用者看到的本來就是最新版，不跳「系統更新」
     toast(`歡迎，${state.me.displayName}！`);
     await runPendingImport(state.me);
     render();
@@ -946,6 +952,187 @@ async function removeDrawing(rec) {
 }
 
 // ════════════════════════════════════════════════════════════════
+//  文字貼文（和圖片貼文分開發布；一樣分享 24 小時，好友可以留言、按愛心）
+// ════════════════════════════════════════════════════════════════
+
+const TEXT_MAX = 500;
+const TEXT_UNSUPPORTED = '文字貼文還沒開放，請管理員更新資料庫';
+
+function checkTextBody(body) {
+  const t = String(body ?? '').trim();
+  if (!t) throw new Error('請先寫點什麼');
+  if (t.length > TEXT_MAX) throw new Error(`文字貼文最多 ${TEXT_MAX} 個字`);
+  return t;
+}
+
+/** 發布一則文字貼文：先送到雲端（成功才會存進本機日曆）。資料庫還沒更新時丟出 code 'FEATURE_UNSUPPORTED' */
+async function publishText(body) {
+  const me = state.me;
+  const text = checkTextBody(body);
+  if (state.textOk === false) throw Object.assign(new Error(TEXT_UNSUPPORTED), { code: 'FEATURE_UNSUPPORTED' });
+  const id = uuid();
+  const day = dayKey();
+  let r;
+  try {
+    r = await state.backend.uploadTextPost({ id, day, body: text });
+  } catch (e) {
+    if (e?.code === 'FEATURE_UNSUPPORTED') state.textOk = false;
+    throw e;
+  }
+  const rec = {
+    id, userId: me.id, day, kind: 'text', body: text,
+    createdAt: (r.createdAt && Date.parse(r.createdAt)) || Date.now(), cloud: 'synced',
+    sharedUntil: (r.expiresAt && Date.parse(r.expiresAt)) || undefined,
+  };
+  await archive.putDrawing(rec);
+  return rec;
+}
+
+/** 修改自己的文字貼文：還在分享中就同步到雲端（期限不會延長），否則只改本機 */
+async function saveTextEdit(rec, body) {
+  const text = checkTextBody(body);
+  let next;
+  if (rec.cloud === 'synced' && endOf(rec) > Date.now()) {
+    const r = await state.backend.updateTextPost(rec.id, text);
+    next = { ...rec, body: r.body, editedAt: (r.editedAt && Date.parse(r.editedAt)) || Date.now() };
+  } else {
+    next = { ...rec, body: text, editedAt: Date.now() };
+  }
+  await archive.putDrawing(next);
+  return next;
+}
+
+/**
+ * 寫文字的小視窗（發布、修改共用）。onSubmit(body) 成功就關閉；失敗時留在視窗裡，已經寫的字不會不見。
+ */
+function openTextComposer({ title = '發布文字', initial = '', submit = '發布', hint = '發布後好友 24 小時內看得到，也可以留言和按愛心。', onSubmit }) {
+  const m = openModal({
+    title,
+    className: 'modal-compose',
+    content: `<form class="compose-form" autocomplete="off">
+      <textarea name="body" rows="8" maxlength="${TEXT_MAX}" placeholder="今天想說些什麼？心情、靈感、用了哪些顏色……" aria-label="文字貼文內容" autofocus>${esc(initial)}</textarea>
+      <p class="field-hint">${esc(hint)}</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="wish-foot">
+        <span class="muted small" data-count>0/${TEXT_MAX}</span>
+        <button class="btn btn-primary" type="submit" disabled>${icon('send', 18)}<span>${esc(submit)}</span></button>
+      </div>
+    </form>`,
+  });
+  const form = $('.compose-form', m.body);
+  const ta = form.elements.body;
+  const btn = $('button[type="submit"]', form);
+  const err = $('.form-error', form);
+  const refresh = () => {
+    btn.disabled = !ta.value.trim() || (!!initial && ta.value.trim() === initial.trim());
+    $('[data-count]', form).textContent = `${ta.value.length}/${TEXT_MAX}`;
+  };
+  ta.addEventListener('input', () => { err.hidden = true; refresh(); });
+  refresh();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = ta.value.trim();
+    if (!body) return;
+    setBusy(btn, true);
+    err.hidden = true;
+    try {
+      await onSubmit(body);
+      m.close(true);
+    } catch (ex) {
+      console.warn(ex);
+      err.textContent = ex?.message || '發布失敗，請再試一次';
+      err.hidden = false;
+      setBusy(btn, false);
+      refresh();
+    }
+  });
+  return m;
+}
+
+/** 發布文字（＋ 按鈕與日曆共用）；published(rec) 在成功後呼叫 */
+function composeText(published) {
+  return openTextComposer({
+    onSubmit: async (body) => {
+      const rec = await publishText(body);
+      toast('已發布，好友 24 小時內看得到');
+      await published?.(rec);
+    },
+  });
+}
+
+/** 修改自己的文字貼文 */
+function editText(rec, changed) {
+  return openTextComposer({
+    title: '修改文字貼文', initial: rec.body, submit: '儲存',
+    hint: rec.cloud === 'synced' && endOf(rec) > Date.now() ? '好友看到的內容也會一起更新，分享時間不會延長。' : '這則貼文已經過了分享時間，只會更新在這台裝置。',
+    onSubmit: async (body) => {
+      const next = await saveTextEdit(rec, body);
+      toast('已更新');
+      await changed?.(next);
+    },
+  });
+}
+
+async function deleteText(rec) {
+  const live = rec.cloud === 'synced' && endOf(rec) > Date.now();
+  if (!(await confirmDialog(live ? '刪除這則文字貼文？好友也會看不到，留言會一起刪除。' : '刪除這則文字貼文？它只存在這台裝置，刪除後就找不回來了。', { ok: '刪除', danger: true }))) return false;
+  try { await removeDrawing(rec); toast('已刪除'); return true; } catch (err) { toast(err.message || '刪除失敗', 'error'); return false; }
+}
+
+/** 文字貼文的時間小字：「14:20」或「昨天 23:30」，編輯過再加「已編輯」 */
+const textWhen = (t) => `${metaTime(t.createdAt)}${t.editedAt ? ' · 已編輯' : ''}`;
+
+/**
+ * 文字貼文卡片（首頁）：柔和的紙張底、較大的字、作者與時間、愛心與留言數。
+ * mine = 我自己的（顯示收到的愛心、可以修改刪除）；reco = 推薦貼文；actions = 推薦貼文的「加好友／不感興趣」
+ */
+function textCard(profile, t, { mine = false, reco = false, actions = false } = {}) {
+  const long = t.body.length > 120 || (t.body.match(/\n/g) || []).length > 4;
+  return `<article class="post post-text ${mine ? 'post-mine' : ''} ${reco ? 'post-reco' : ''}" data-person="${esc(profile.id)}" data-text-card="${esc(t.id)}">
+    <header class="post-head">
+      ${avatar(profile, 42)}
+      <div class="post-who"><b>${esc(profile.displayName)}${mine ? '<span class="me-tag">我</span>' : ''}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(profile.username)} · ${esc(textWhen(t))}</span></div>
+      <span class="text-kind" aria-hidden="true">${icon('note', 16)}<span>文字</span></span>
+    </header>
+    <button type="button" class="text-paper" data-text-view="${esc(t.id)}" aria-label="查看全文${mine || !reco ? '與留言' : ''}">
+      <span class="text-paper-body">${esc(t.body)}</span>${long ? '<span class="text-more">看全文</span>' : ''}
+    </button>
+    <div class="text-foot">
+      ${mine
+    ? `<span class="heart-count" data-hc="${esc(t.id)}" hidden title="收到的愛心（只有你看得到）">${icon('heart', 13)}<span></span></span>${cmtBadge(t.id, 0)}
+         <span class="text-own-actions">
+           <button type="button" class="cheer-act" data-text-edit="${esc(t.id)}">${icon('edit', 14)}<span>修改</span></button>
+           <button type="button" class="cheer-act danger" data-text-del="${esc(t.id)}">${icon('trash', 14)}<span>刪除</span></button>
+         </span>`
+    : `${heartBtn(t.id, 'heart-btn-text')}${reco ? '' : cmtBadge(t.id, 0, true)}`}
+    </div>
+    ${reco && actions ? `<div class="post-actions" data-reco-actions="${esc(profile.id)}">
+      <button class="btn btn-small btn-primary" data-reco-add="${esc(profile.id)}">${icon('userPlus', 16)}<span>加好友</span></button>
+      <button class="btn btn-small btn-ghost" data-reco-skip="${esc(profile.id)}">不感興趣</button>
+    </div>` : ''}
+  </article>`;
+}
+
+/** 自己的文字貼文開啟全文與留言（首頁、日曆、通知共用） */
+function openMyText(t, { onCount, ownHearts = null, readOnly = false } = {}) {
+  const me = state.me;
+  const live = sharing(t);
+  return openDrawingModal({
+    title: `${me.displayName} · ${whenLabel(t.createdAt)}`,
+    text: t.body,
+    editedNote: t.editedAt ? '已編輯' : '',
+    drawingId: t.cloud === 'synced' ? t.id : null,
+    me,
+    isOwner: true,
+    readOnly: readOnly || !live,
+    actions: commentActions(true),
+    onCount,
+    ownHearts,
+  });
+}
+
+// ════════════════════════════════════════════════════════════════
 //  留言
 // ════════════════════════════════════════════════════════════════
 
@@ -1006,7 +1193,8 @@ async function syncToday() {
   const me = state.me;
   const day = dayKey();
   let changed = false;
-  const local = await recentMine();
+  const localAll = await recentMineAll();
+  const local = localAll.filter(archive.isImagePost);
   for (const d of local.filter((x) => x.cloud === 'pending' && endOf(x) > Date.now())) {
     try { await pushDrawing(d); changed = true; } catch { /* 下次再試 */ }
   }
@@ -1023,6 +1211,17 @@ async function syncToday() {
       });
       changed = true;
     } catch (e) { console.warn(e); }
+  }
+  // 文字貼文：別台裝置發的抓回來；在別台修改過內容的也更新
+  for (const r of remote.texts || []) {
+    const ex = localAll.find((x) => x.id === r.id);
+    if (ex && ex.body === r.body) continue;
+    await archive.putDrawing({
+      ...(ex || {}), id: r.id, userId: me.id, day: r.day || dayKey(new Date(r.createdAt)), kind: 'text', body: r.body,
+      createdAt: Date.parse(r.createdAt) || Date.now(), cloud: 'synced', sharedUntil: Date.parse(r.expiresAt) || undefined,
+      editedAt: r.editedAt ? Date.parse(r.editedAt) : ex?.editedAt,
+    });
+    changed = true;
   }
   let note = null;
   for (const n of remote.notes) {
@@ -1058,35 +1257,33 @@ async function mountToday(el, c, onData = () => {}) {
       <div class="drop-hint">${icon('upload', 28)}<span>放開就加入今天</span></div>
     </section>
 
-    <section class="section">
+    <section class="section" id="text-section" aria-label="文字貼文">
       <div class="section-head">
-        <h3>今日記錄</h3>
-        <span class="muted small" id="note-state" aria-live="polite"></span>
+        <h3>文字貼文</h3>
+        <button type="button" class="btn btn-small btn-primary" data-compose>${icon('pen', 16)}<span>發布文字</span></button>
       </div>
-      <div class="note-card">
-        <textarea id="note" class="lined" maxlength="1000" rows="5" aria-label="今日記錄"
-          placeholder="今天想記下什麼？靈感、心情、用了哪些顏色……"></textarea>
-      </div>
+      <ul class="text-list" id="text-list"></ul>
+      <div id="legacy-note"></div>
     </section>`;
 
   const grid = $('#today-grid', el);
-  const noteEl = $('#note', el);
-  const noteState = $('#note-state', el);
-  $('#cloud-chip span', el).innerHTML = '<span>每張畫分享 24 小時</span>';
+  const textList = $('#text-list', el);
+  $('#cloud-chip span', el).innerHTML = '<span>每則貼文分享 24 小時</span>';
   c.every(() => { if (tickShare(el) > 0) expireMine(); }, 30_000);
 
   let drawings = [];
+  let texts = [];
   let counts = new Map();
   let lastSig = null;
 
-  /** 好友留在我今天的畫上的留言數 */
+  /** 好友留在我今天的貼文（圖片與文字）上的留言數 */
   async function refreshCounts() {
-    const ids = drawings.filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
+    const ids = [...drawings, ...texts].filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
     if (!ids.length || !c.alive) return;
     const list = await loadComments(ids, { mine: true });
     if (!c.alive) return;
     counts = countBy(list);
-    for (const id of ids) setCmtBadge(grid, id, counts.get(id) || 0);
+    for (const id of ids) setCmtBadge(el, id, counts.get(id) || 0);
   }
 
   async function paintGrid() {
@@ -1113,6 +1310,34 @@ async function mountToday(el, c, onData = () => {}) {
       + `${photo.canTake ? `<button class="tile add-tile" data-camera>${icon('camera', 26)}<span>拍照</span></button>` : ''}
          <button class="tile add-tile" data-upload>${icon('upload', 26)}<span>上傳圖片</span></button>
          <button class="tile add-tile" data-sketch>${icon('pen', 26)}<span>隨手畫</span></button>`;
+  }
+
+  /** 文字貼文區：今天發的、以及還在分享中的（可能是昨晚發的），新的在上面 */
+  async function paintTexts() {
+    const all = await archive.textsInRange(me.id, addDays(day, -3), '9999-99-99');
+    if (!c.alive) return;
+    texts = all.filter((t) => t.day === day || sharing(t)).sort((a, b) => b.createdAt - a.createdAt);
+    textList.innerHTML = texts.length
+      ? texts.map((t) => `<li class="text-item" data-text-item="${esc(t.id)}">
+          <div class="text-item-head">
+            <span class="muted small">${esc(whenLabel(t.createdAt))}${t.editedAt ? ' · 已編輯' : ''}</span>
+            ${shareBadge(t)}
+          </div>
+          <button type="button" class="text-item-body" data-text-view="${esc(t.id)}" aria-label="查看全文與留言">${esc(t.body)}</button>
+          <div class="text-item-foot">
+            ${sharing(t) && t.cloud === 'synced' ? cmtBadge(t.id, counts.get(t.id) || 0) : ''}
+            <span class="text-own-actions">
+              <button type="button" class="cheer-act" data-text-edit="${esc(t.id)}">${icon('edit', 14)}<span>修改</span></button>
+              <button type="button" class="cheer-act danger" data-text-del="${esc(t.id)}">${icon('trash', 14)}<span>刪除</span></button>
+            </span>
+          </div>
+        </li>`).join('')
+      : `<li class="text-empty muted small">還沒有文字貼文，寫下今天的心情或靈感，好友 24 小時內看得到。</li>`;
+    for (const t of texts) if (sharing(t) && t.cloud === 'synced') setCmtBadge(el, t.id, counts.get(t.id) || 0);
+    // 以前的「今日記錄」（舊版寫在這裡的文字）：只讀，不會再新增
+    const old = await archive.getNote(me.id, day);
+    if (!c.alive) return;
+    $('#legacy-note', el).innerHTML = old.trim() ? `<div class="sheet-note"><p class="eyebrow">今日記錄（舊版）</p><p>${esc(old)}</p></div>` : '';
   }
 
   const addAndShare = (blobs, source) => addAndShareToday(blobs, source, {
@@ -1165,6 +1390,23 @@ async function mountToday(el, c, onData = () => {}) {
     }
   });
 
+  // 文字貼文：發布、查看、修改、刪除
+  const textsChanged = async () => { await paintTexts(); onData(); };
+  $('[data-compose]', el).addEventListener('click', () => composeText(textsChanged));
+  textList.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const rec = texts.find((x) => x.id === (b.dataset.textView || b.dataset.textEdit || b.dataset.textDel));
+    if (!rec) return;
+    if (b.dataset.textView) {
+      openMyText(rec, { onCount: (n) => { counts.set(rec.id, n); setCmtBadge(el, rec.id, n); } });
+    } else if (b.dataset.textEdit) {
+      editText(rec, paintTexts);
+    } else if (b.dataset.textDel) {
+      if (await deleteText(rec)) await textsChanged();
+    }
+  });
+
   // 拖放上傳
   const zone = $('#drop-zone', el);
   let dragDepth = 0;
@@ -1179,39 +1421,14 @@ async function mountToday(el, c, onData = () => {}) {
     if (files.length) addAndShare(files, 'upload');
   });
 
-  // 今日記錄：自動儲存
-  noteEl.value = await archive.getNote(me.id, day);
-  const grow = () => { noteEl.style.height = 'auto'; noteEl.style.height = `${Math.max(160, noteEl.scrollHeight)}px`; };
-  let dirty = false;
-  const save = debounce(async () => {
-    if (!dirty) return;
-    dirty = false;
-    const text = noteEl.value;
-    await archive.putNote(me.id, day, text);
-    if (c.alive) noteState.textContent = '已存在本機…';
-    onData();
-    try {
-      if (day === dayKey()) await state.backend.saveNote({ day, note: text, expiresAt: new Date(shareEnd(Date.now())).toISOString() });
-      if (c.alive) noteState.textContent = text.trim() ? '已儲存 · 好友 24 小時內看得到' : '已儲存';
-    } catch (e) {
-      console.warn(e);
-      if (c.alive) noteState.textContent = '已存在本機 · 雲端同步失敗';
-    }
-  }, 800);
-  noteEl.addEventListener('input', () => { dirty = true; noteState.textContent = '編輯中…'; grow(); save(); });
-  noteEl.addEventListener('blur', () => save.flush());
-  c.onDispose(() => save.flush());
-
-  await paintGrid();
-  grow();
+  await Promise.all([paintGrid(), paintTexts()]);
   refreshCounts();
   c.every(refreshCounts, 30_000);
 
   // 背景同步
-  syncToday().then(({ changed, note }) => {
+  syncToday().then(({ changed }) => {
     if (!c.alive) return;
-    if (changed) paintGrid().then(refreshCounts);
-    if (note && !noteEl.value && document.activeElement !== noteEl) { noteEl.value = note; grow(); }
+    if (changed) Promise.all([paintGrid(), paintTexts()]).then(refreshCounts);
   }).catch((e) => console.warn('sync failed', e));
 }
 
@@ -1237,6 +1454,7 @@ async function viewFriends(el, c, sub) {
     mountPokeButton(el, c);
     $('[data-wish-open]', el)?.addEventListener('click', openWishPool);
     $('[data-cheer-open]', el)?.addEventListener('click', openCheerBoard);
+    $('[data-changelog-open]', el)?.addEventListener('click', openChangelog);
     mine.repaint();
     // 沒有重新整理按鈕：每次進來都會載入；回到這個分頁（或切回 App）時，超過 1 分鐘就再更新一次
     let loadedAt = Date.now();
@@ -1305,11 +1523,11 @@ function mountRecoJoinCard(slot) {
   });
 }
 
-/** 首頁右下角的液態玻璃「＋」：新增今天的畫（拍照、上傳圖片或隨手畫），做法和日曆頁的「今天」完全一樣。回傳 photo 控制（給「我的」卡片的捷徑用） */
+/** 首頁右下角的液態玻璃「＋」：新增貼文——圖片貼文（拍照、上傳圖片、隨手畫，做法和日曆頁完全一樣）或文字貼文（發布文字）。回傳 photo 控制（給「我的」卡片的捷徑用） */
 function mountAddButton(el, c, mine) {
   el.classList.add('has-fab');
   el.insertAdjacentHTML('beforeend', `
-    <button class="fab" type="button" data-fab aria-label="新增今天的畫" aria-haspopup="dialog">${icon('plus', 28)}</button>`);
+    <button class="fab" type="button" data-fab aria-label="新增貼文" aria-haspopup="dialog">${icon('plus', 28)}</button>`);
   const fab = $('[data-fab]', el);
   const add = (blobs, source) => addAndShareToday(blobs, source, {
     link: true,
@@ -1324,9 +1542,10 @@ function mountAddButton(el, c, mine) {
 
   fab.addEventListener('click', () => {
     const m = openModal({
-      title: '新增今天的畫',
+      title: '新增貼文',
       className: 'modal-small',
       content: `<div class="add-choices">
+        <p class="add-group">圖片貼文</p>
         ${photo.canTake ? `<button type="button" class="add-choice" data-choose="camera">
           <span class="add-choice-ico">${icon('camera', 24)}</span>
           <span><b>拍照</b><span class="muted small">用相機拍下手邊的畫</span></span>
@@ -1339,6 +1558,11 @@ function mountAddButton(el, c, mine) {
           <span class="add-choice-ico">${icon('pen', 24)}</span>
           <span><b>隨手畫</b><span class="muted small">直接在畫板上畫一張</span></span>
         </button>
+        <p class="add-group">文字貼文</p>
+        <button type="button" class="add-choice" data-choose="text">
+          <span class="add-choice-ico">${icon('note', 24)}</span>
+          <span><b>發布文字</b><span class="muted small">寫下心情或靈感，最多 500 字</span></span>
+        </button>
       </div>`,
     });
     m.body.addEventListener('click', (e) => {
@@ -1349,6 +1573,7 @@ function mountAddButton(el, c, mine) {
       else if (b.dataset.choose === 'upload') photo.pick();
       m.close(true);
       if (b.dataset.choose === 'sketch') mine.sketch();
+      else if (b.dataset.choose === 'text') composeText(() => (c.alive ? mine.repaint() : null));
     });
   });
   return photo;
@@ -1370,6 +1595,7 @@ function wishPillHtml() {
   return `<div class="wish-row">
     <button type="button" class="wish-pill" data-wish-open aria-haspopup="dialog">${icon('star', 18)}<span>許願池</span></button>
     <button type="button" class="wish-pill" data-cheer-open aria-haspopup="dialog">${icon('heart', 18)}<span>打氣區</span></button>
+    <button type="button" class="wish-pill" data-changelog-open aria-haspopup="dialog">${icon('megaphone', 18)}<span>更新公告</span></button>
   </div>`;
 }
 
@@ -1702,71 +1928,87 @@ async function openPokeSheet(fab) {
 }
 
 // ════════════════════════════════════════════════════════════════
-//  「我的」最上面：誰戳了你、通知（有人回覆你的留言）
+//  「我的」：個人資訊下面的通知（誰戳了你、有人回覆你的留言）
 // ════════════════════════════════════════════════════════════════
 
 const nameOf = (p) => `@${p.username || p.displayName}`;
 
-/** 通知區的 HTML。unread = 打開頁面當下還沒讀的通知 id（讀過的不再強調） */
+const NOTIF_SHOW = 3;          // 先顯示最近幾則
+const NOTIF_WEEK = 7 * 864e5;  // 展開後顯示多久以內的全部通知
+
+/** 一則通知（戳、回覆）的 HTML：回覆可以點開對應的貼文，戳只是一行字 */
+function notifRowHtml(n) {
+  if (n.kind === 'poke') {
+    return `<li><div class="notif-item static ${n.readAt ? '' : 'unread'}">
+      ${avatar(n.actor, 36)}
+      <span class="notif-main">
+        <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 戳了你，叫你快去畫圖</span>
+        <span class="muted small">${esc(formatAgo(n.createdAt))}</span>
+      </span>
+    </div></li>`;
+  }
+  return `<li><button type="button" class="notif-item ${n.readAt ? '' : 'unread'}" data-notif-open="${esc(n.id)}">
+    ${avatar(n.actor, 36)}
+    <span class="notif-main">
+      <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 回覆了你的留言</span>
+      ${n.excerpt ? `<span class="notif-excerpt">${esc(n.excerpt)}</span>` : ''}
+      <span class="muted small">${esc(formatAgo(n.createdAt))}</span>
+    </span>
+  </button></li>`;
+}
+
+/**
+ * 「我的」的通知區：沒讀的戳先用「誰戳了你」卡片提醒，下面是通知清單（戳與回覆合在一起，新的在前）。
+ * 清單先顯示最近 3 則；「展開」顯示 7 天內的全部，「收合」回到 3 則。
+ */
 function notificationsHtml(list, expanded = false) {
   const now = Date.now();
-  const pokes = list.filter((n) => n.kind === 'poke' && (!n.readAt || now - Date.parse(n.createdAt) < 864e5));
-  const replies = list.filter((n) => n.kind === 'reply');
-  const unreadPokes = pokes.filter((n) => !n.readAt);
+  const recent = list.filter((n) => now - Date.parse(n.createdAt) < NOTIF_WEEK); // 7 天內
+  const unreadPokes = recent.filter((n) => n.kind === 'poke' && !n.readAt);
   let html = '';
 
-  if (pokes.length) {
+  if (unreadPokes.length) {
     const actors = [];
     for (const n of unreadPokes) if (!actors.some((a) => a.id === n.actor.id)) actors.push(n.actor);
     const names = actors.length > 3 ? `${actors.slice(0, 3).map(nameOf).map(esc).join('、')} 等 ${actors.length} 人` : actors.map(nameOf).map(esc).join('、');
     html += `<section class="notif-block poke-block" aria-label="誰戳了你">
-      <h2 class="notif-title">${icon('pokePen', 22)}<span>誰戳了你</span>${unreadPokes.length ? `<span class="count-pill">${unreadPokes.length}</span>` : ''}</h2>
-      <div class="card poke-card ${unreadPokes.length ? 'unread' : ''}">
-        ${unreadPokes.length ? `<div class="poke-hero">
+      <h2 class="notif-title">${icon('pokePen', 22)}<span>誰戳了你</span><span class="count-pill">${unreadPokes.length}</span></h2>
+      <div class="card poke-card unread">
+        <div class="poke-hero">
           <div class="avatar-stack">${actors.slice(0, 4).map((a) => avatar(a, 40)).join('')}</div>
           <p class="poke-line"><b>${names}</b> 戳了你，叫你快去畫圖！</p>
         </div>
-        <button type="button" class="btn btn-primary btn-block" data-go-draw>${icon('pen', 18)}<span>去畫畫</span></button>` : ''}
-        ${(unreadPokes.length ? pokes.filter((n) => n.readAt) : pokes).length ? `<ul class="people notif-rows">
-          ${(unreadPokes.length ? pokes.filter((n) => n.readAt) : pokes).slice(0, 5).map((n) => `<li class="person notif-row ${n.readAt ? '' : 'unread'}">
-            ${avatar(n.actor, 36)}
-            <div class="person-name"><b>${esc(n.actor.displayName)}</b><span class="muted small">${esc(nameOf(n.actor))} 戳了你</span></div>
-            <span class="muted small notif-time">${esc(formatAgo(n.createdAt))}</span>
-          </li>`).join('')}
-        </ul>` : ''}
+        <button type="button" class="btn btn-primary btn-block" data-go-draw>${icon('pen', 18)}<span>去畫畫</span></button>
       </div>
     </section>`;
   }
 
-  if (replies.length) {
-    const shown = expanded ? replies : replies.slice(0, 5);
+  if (recent.length) {
+    const shown = expanded ? recent : recent.slice(0, NOTIF_SHOW);
     html += `<section class="notif-block" aria-label="通知">
-      <h2 class="notif-title">${icon('bell', 22)}<span>通知</span></h2>
+      <h2 class="notif-title">${icon('bell', 22)}<span>通知</span>${expanded ? '<span class="muted small notif-range">最近 7 天</span>' : ''}</h2>
       <div class="card notif-card">
-        <ul class="notif-list">
-          ${shown.map((n) => `<li><button type="button" class="notif-item ${n.readAt ? '' : 'unread'}" data-notif-open="${esc(n.id)}">
-            ${avatar(n.actor, 36)}
-            <span class="notif-main">
-              <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 回覆了你的留言</span>
-              ${n.excerpt ? `<span class="notif-excerpt">${esc(n.excerpt)}</span>` : ''}
-              <span class="muted small">${esc(formatAgo(n.createdAt))}</span>
-            </span>
-          </button></li>`).join('')}
-        </ul>
-        ${replies.length > shown.length ? `<button type="button" class="btn btn-small btn-ghost notif-more" data-notif-more>顯示更多（${replies.length - shown.length}）</button>` : ''}
+        <ul class="notif-list" data-notif-list>${shown.map(notifRowHtml).join('')}</ul>
+        ${recent.length > NOTIF_SHOW ? (expanded
+    ? '<button type="button" class="btn btn-small btn-ghost notif-more" data-notif-toggle="collapse">收合</button>'
+    : `<button type="button" class="btn btn-small btn-ghost notif-more" data-notif-toggle="expand">展開（共 ${recent.length} 則）</button>`) : ''}
       </div>
     </section>`;
   }
   return html;
 }
 
-/** 打開通知對應的那張畫（自己的畫從本機找，好友的畫要還看得到）；看不到就提示 */
+/** 打開通知對應的那則貼文（自己的從本機找，好友的要還看得到；圖片或文字貼文都可以）；看不到就提示 */
 async function openNotificationDrawing(n) {
   const me = state.me;
-  const gone = () => toast('這張畫已經不在了，只有 24 小時內的畫看得到');
+  const gone = () => toast('這則貼文已經不在了，只有 24 小時內的貼文看得到');
   if (!n.drawingId) { gone(); return; }
   let rec = null;
   try { rec = await archive.getDrawing(n.drawingId); } catch { /* 找不到就當作不是自己的 */ }
+  if (rec && rec.userId === me.id && archive.isTextPost(rec)) {
+    openMyText(rec);
+    return;
+  }
   if (rec && rec.userId === me.id) {
     const url = URL.createObjectURL(rec.blob);
     const when = rec.day === state.today ? '今天' : formatDayShort(rec.day);
@@ -1783,6 +2025,23 @@ async function openNotificationDrawing(n) {
       onSave: () => saveDrawingsToAlbum([{ blob: rec.blob, day: rec.day, n: 1 }]),
       onDownload: () => downloadBlob(rec.blob, `art-day-${rec.day}-${formatTime(rec.createdAt).replace(':', '')}.jpg`),
     });
+    return;
+  }
+  // 別人的貼文：先問是圖片還是文字（查不到就當作圖片，照舊流程）
+  let meta = null;
+  try { meta = await state.backend.fetchPostMeta(n.drawingId); } catch (e) { console.warn(e); }
+  if (meta?.kind === 'text') {
+    openDrawingModal({
+      title: `${meta.author.displayName} · ${whenLabel(meta.createdAt)}`,
+      text: meta.body,
+      editedNote: meta.editedAt ? '已編輯' : '',
+      drawingId: n.drawingId,
+      me,
+      isOwner: false,
+      actions: commentActions(false),
+      heartId: n.drawingId,
+    });
+    loadLiked([n.drawingId]);
     return;
   }
   let image;
@@ -1802,12 +2061,13 @@ async function openNotificationDrawing(n) {
 /** 把通知區畫進 slot，並標成已讀（打開「我的」就算讀過；這一次畫面上仍強調沒讀的） */
 function mountNotifications(slot, c, list) {
   if (!slot || !list?.length) return;
-  let expanded = false;
+  let expanded = false; // 預設收合：只顯示最近 3 則
   const paint = () => { slot.innerHTML = notificationsHtml(list, expanded); };
   paint();
   slot.addEventListener('click', (e) => {
     if (e.target.closest('[data-go-draw]')) { location.hash = '#/calendar'; return; }
-    if (e.target.closest('[data-notif-more]')) { expanded = true; paint(); return; }
+    const tg = e.target.closest('[data-notif-toggle]');
+    if (tg) { expanded = tg.dataset.notifToggle === 'expand'; paint(); $('[data-notif-toggle]', slot)?.focus(); return; }
     const b = e.target.closest('[data-notif-open]');
     if (!b) return;
     const n = list.find((x) => x.id === b.dataset.notifOpen);
@@ -1821,14 +2081,16 @@ function mountNotifications(slot, c, list) {
 }
 
 /**
- * 首頁最上面「我自己」的貼文：還在分享中（24 小時內）與今天的本機畫（原圖）、今日記錄，好友留言數，點圖片可看大圖與留言。
- * 還沒畫時顯示一張精簡的提示卡。repaint() 會重畫（新增圖片時由 addAndShareToday 的 onChange 呼叫）。
+ * 首頁最上面「我自己」的貼文：還在分享中（24 小時內）與今天的本機圖片（原圖）、舊版的今日記錄、好友留言數，
+ * 點圖片可看大圖與留言；文字貼文是各自獨立的卡片（可看全文與留言、修改、刪除）。
+ * 還沒有任何貼文時顯示一張精簡的提示卡。repaint() 會重畫（新增貼文時由呼叫的人觸發）。
  */
 function mountMine(slot, c) {
   const me = state.me;
   let seq = 0;
   let kctx = null;
   let drawings = [];
+  let texts = [];
   let counts = new Map();
   let heartCounts = new Map();
   let processing = 0;
@@ -1839,8 +2101,10 @@ function mountMine(slot, c) {
     repaint,
   };
 
+  const liveIds = () => [...drawings, ...texts].filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
+
   async function refreshCounts() {
-    const ids = drawings.filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
+    const ids = liveIds();
     if (!ids.length || !c.alive) return;
     const list = await loadComments(ids, { mine: true });
     if (!c.alive || list.failed) return;
@@ -1848,9 +2112,9 @@ function mountMine(slot, c) {
     for (const id of ids) setCmtBadge(slot, id, counts.get(id) || 0);
   }
 
-  // 每張畫收到幾顆愛心（只有自己看得到）
+  // 每則貼文收到幾顆愛心（只有自己看得到）
   async function refreshHearts() {
-    const ids = drawings.filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
+    const ids = liveIds();
     if (!ids.length || !c.alive || !heartsOn()) return;
     try {
       heartCounts = await state.backend.myDrawingHearts(ids);
@@ -1868,11 +2132,11 @@ function mountMine(slot, c) {
 
   function html(list, note, k) {
     const n = list.length;
-    if (!n && !note.trim() && !processing) {
+    if (!n && !note.trim() && !processing && !texts.length) {
       return `<article class="post post-mine mine-empty">
         <div class="mine-empty-head">
           ${avatar(me, 42)}
-          <div class="post-who"><b>你還沒有分享中的畫</b><span class="muted small">拍一張或畫一張，和朋友分享吧</span></div>
+          <div class="post-who"><b>你還沒有分享中的貼文</b><span class="muted small">拍一張、畫一張或寫幾句話，和朋友分享吧</span></div>
         </div>
         <div class="mine-empty-actions">
           ${api.photo?.canTake ? `<button type="button" class="btn btn-small" data-mine-take>${icon('camera', 18)}<span>拍照</span></button>` : ''}
@@ -1880,8 +2144,10 @@ function mountMine(slot, c) {
         </div>
       </article>`;
     }
+    const textHtml = texts.map((t) => textCard(me, t, { mine: true })).join('');
+    if (!n && !note.trim() && !processing) return textHtml;
     const last = Math.max(0, ...list.map((d) => d.createdAt || 0));
-    const meta = [n ? `${n} 張畫` : '寫了一段話', last ? metaTime(last) : ''].filter(Boolean).join(' · ');
+    const meta = [n ? `${n} 張畫` : '文字記錄', last ? metaTime(last) : ''].filter(Boolean).join(' · ');
     const single = n === 1 && !processing ? list[0] : null;
     return `<article class="post post-mine">
       <header class="post-head">
@@ -1902,23 +2168,26 @@ function mountMine(slot, c) {
       </div>` : ''}
       ${n && !processing ? `<div class="post-tools"><button type="button" class="btn btn-small btn-ghost" data-mine-save>${icon('image', 17)}<span>存到相簿${n > 1 ? `（${n} 張）` : ''}</span></button></div>` : ''}
       ${note.trim() ? `<p class="post-note">${esc(note)}</p>` : ''}
-    </article>`;
+    </article>${textHtml}`;
   }
 
   async function repaint() {
     const mySeq = ++seq;
     const day = dayKey();
     let list = [];
+    let tlist = [];
     let note = '';
     try {
-      // 還在分享中的畫（24 小時內，可能是昨晚發的）＋今天本機的畫
-      const recent = await recentMine();
-      list = recent.filter((d) => d.day === day || sharing(d));
+      // 還在分享中的貼文（24 小時內，可能是昨晚發的）＋今天本機的貼文
+      const recent = await recentMineAll();
+      list = recent.filter((d) => archive.isImagePost(d) && (d.day === day || sharing(d)));
+      tlist = recent.filter((d) => archive.isTextPost(d) && (d.day === day || sharing(d))).sort((a, b) => b.createdAt - a.createdAt);
       note = await archive.getNote(me.id, day);
     } catch (e) { console.warn('own post unavailable', e); return; }
     if (!c.alive || mySeq !== seq) return; // 畫面已離開，或有更新的重畫
     const k = subCtx(c);
     drawings = list;
+    texts = tlist;
     slot.innerHTML = html(list, note || '', k);
     kctx?.dispose();
     kctx = k;
@@ -1926,13 +2195,24 @@ function mountMine(slot, c) {
     refreshHearts();
   }
 
-  slot.addEventListener('click', (e) => {
+  slot.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.hasAttribute('data-mine-take')) api.photo?.take();
     else if (b.hasAttribute('data-mine-pick')) api.photo?.pick();
     else if (b.hasAttribute('data-mine-save')) {
       saveDrawingsToAlbum(drawings.map((d, i) => ({ blob: d.blob, day: d.day, n: i + 1 })));
+    } else if (b.dataset.textView || b.dataset.textEdit || b.dataset.textDel) {
+      const t = texts.find((x) => x.id === (b.dataset.textView || b.dataset.textEdit || b.dataset.textDel));
+      if (!t) return;
+      if (b.dataset.textView) {
+        openMyText(t, {
+          onCount: (n) => { counts.set(t.id, n); setCmtBadge(slot, t.id, n); },
+          ownHearts: sharing(t) && t.cloud === 'synced' && heartsOn() ? (heartCounts.get(t.id) || 0) : null,
+        });
+      } else if (b.dataset.textEdit) {
+        editText(t, () => repaint());
+      } else if (await deleteText(t)) repaint();
     } else if (b.dataset.mineView) {
       const d = drawings.find((x) => x.id === b.dataset.mineView);
       if (!d) return;
@@ -1975,7 +2255,7 @@ async function loadRecommended() {
   const hidden = recoHidden();
   try {
     const list = await state.backend.recommendedPosts(Math.min(20, RECO_SHOW + hidden.size + 2));
-    return list.filter((p) => !hidden.has(p.profile.id) && p.drawings.length).slice(0, RECO_SHOW);
+    return list.filter((p) => !hidden.has(p.profile.id) && (p.drawings.length || p.texts?.length)).slice(0, RECO_SHOW);
   } catch (e) {
     console.warn('recommendedPosts unavailable', e);
     // 資料庫還沒有這個函式（沒重新執行 schema.sql）：整個「推薦」功能先藏起來（開關、卡片都不顯示）
@@ -1988,8 +2268,25 @@ function recoBlock(list) {
   if (!list?.length) return '';
   return `<section class="reco" aria-label="推薦貼文">
     <div class="section-head"><h2>推薦貼文</h2><span class="muted small">來自同意公開分享的人</span></div>
-    ${list.map((p) => postCard(p, { reco: true })).join('')}
+    ${list.map((p) => personCards(p, { reco: true }).map((x) => x.html).join('')).join('')}
   </section>`;
+}
+
+/**
+ * 一位使用者還在分享中的貼文，分成各自的卡片：圖片貼文（和舊版文字記錄）是一張卡，每則文字貼文各一張卡。
+ * 回傳 [{ at, html }]，新的在前。推薦貼文只有每個人的第一張卡有「加好友／不感興趣」。
+ */
+function personCards(p, { reco = false } = {}) {
+  const out = [];
+  const imgAt = Math.max(0, ...p.drawings.map((d) => Date.parse(d.createdAt) || 0));
+  if (p.drawings.length || p.note) out.push({ at: imgAt || Date.parse(p.lastAt) || 0, kind: 'image', html: '' });
+  for (const t of p.texts || []) out.push({ at: Date.parse(t.createdAt) || 0, kind: 'text', t, html: '' });
+  out.sort((a, b) => b.at - a.at);
+  out.forEach((x, i) => {
+    const actions = reco && i === 0;
+    x.html = x.kind === 'text' ? textCard(p.profile, x.t, { reco, actions }) : postCard(p, { reco, actions });
+  });
+  return out;
 }
 
 /** 加好友：回傳 sendFriendRequest 的結果，並把這位的所有「加好友」按鈕換成狀態 */
@@ -2008,44 +2305,55 @@ async function paintFeed(body, c) {
   const [posts, reco] = await Promise.all([state.backend.fetchFriendsToday(), loadRecommended()]);
   if (!c.alive) return;
   const images = new Map(); // 畫 id → 資料（好友與推薦共用，點開大圖時查詢）
-  for (const p of reco || []) for (const d of p.drawings) images.set(d.id, { ...d, who: p.profile.displayName, reco: p });
+  const textPosts = new Map(); // 文字貼文 id → 資料
+  for (const p of reco || []) {
+    for (const d of p.drawings) images.set(d.id, { ...d, who: p.profile.displayName, reco: p });
+    for (const t of p.texts || []) textPosts.set(t.id, { ...t, who: p.profile.displayName, reco: p });
+  }
 
   let active = [];
   if (!posts.length) {
     body.innerHTML = `<div class="empty">
       <div class="empty-art">${icon('users', 34)}</div>
       <h2>還沒有好友</h2>
-      <p class="muted">加好友之後，就能看到彼此 24 小時內畫了什麼。</p>
+      <p class="muted">加好友之後，就能看到彼此 24 小時內的貼文。</p>
       <a class="btn btn-primary" href="#/friends/list">${icon('userPlus', 18)}<span>加好友</span></a>
     </div>
     ${recoBlock(reco)}
     <div id="suggest-slot"></div>`;
   } else {
-    active = posts.filter((p) => p.drawings.length || p.note)
-      .sort((a, b) => (b.lastAt || '').localeCompare(a.lastAt || ''));
-    const idle = posts.filter((p) => !p.drawings.length && !p.note);
+    const hasPost = (p) => p.drawings.length || p.note || p.texts?.length;
+    active = posts.filter(hasPost);
+    const idle = posts.filter((p) => !hasPost(p));
+    // 每位好友的貼文拆成各自的卡片，全部依時間由新到舊排在一起
+    const cards = active.flatMap((p) => personCards(p)).sort((a, b) => b.at - a.at);
     const recoHtml = recoBlock(reco);
     body.innerHTML = `
-      ${active.length ? `${active.slice(0, RECO_AFTER).map((p) => postCard(p)).join('')}${recoHtml}${active.slice(RECO_AFTER).map((p) => postCard(p)).join('')}` : `<div class="empty compact">
+      ${cards.length ? `${cards.slice(0, RECO_AFTER).map((x) => x.html).join('')}${recoHtml}${cards.slice(RECO_AFTER).map((x) => x.html).join('')}` : `<div class="empty compact">
         <div class="empty-art">${icon('pen', 30)}</div>
-        <h2>好友們還沒有新畫</h2>
-        <p class="muted">晚點再來看看吧，或者你先畫一張？</p>
+        <h2>好友們還沒有新貼文</h2>
+        <p class="muted">晚點再來看看吧，或者你先畫一張、寫幾句話？</p>
         <a class="btn" href="#/calendar">${icon('pen', 18)}<span>去畫今天的</span></a>
       </div>${recoHtml}`}
       ${idle.length ? `<div class="idle">
-        <h3>還沒有新畫</h3>
+        <h3>還沒有新貼文</h3>
         <div class="idle-list">${idle.map((p) => `<span class="idle-person">${avatar(p.profile, 30)}<span>${esc(p.profile.displayName)}</span></span>`).join('')}</div>
       </div>` : ''}
       <div id="suggest-slot"></div>`;
   }
   fillFeedSuggestions($('#suggest-slot', body), c);
 
-  const friendImages = new Map();
+  const friendImages = new Map(); // 好友的貼文（圖片與文字），查留言數用
   for (const p of active) {
     for (const d of p.drawings) {
       const v = { ...d, who: p.profile.displayName };
       images.set(d.id, v);
       friendImages.set(d.id, v);
+    }
+    for (const t of p.texts || []) {
+      const v = { ...t, who: p.profile.displayName };
+      textPosts.set(t.id, v);
+      friendImages.set(t.id, v);
     }
   }
 
@@ -2065,9 +2373,27 @@ async function paintFeed(body, c) {
     if (btn?.dataset.recoSkip) {
       hideReco(btn.dataset.recoSkip);
       const sec = btn.closest('.reco');
-      btn.closest('.post')?.remove();
+      for (const el of $$(`.post[data-person="${CSS.escape(btn.dataset.recoSkip)}"]`, sec || body)) el.remove(); // 這位的圖片與文字貼文都收起來
       if (sec && !$('.post', sec)) sec.remove();
       toast('之後不會再推薦這位的貼文');
+      return;
+    }
+    const tb = e.target.closest('[data-text-view]');
+    if (tb) {
+      const t = textPosts.get(tb.dataset.textView);
+      if (!t) return;
+      const tid = t.id;
+      openDrawingModal({
+        title: `${t.who} · ${whenLabel(t.createdAt)}`,
+        text: t.body,
+        editedNote: t.editedAt ? '已編輯' : '',
+        me: state.me,
+        isOwner: false,
+        heartId: tid,
+        ...(t.reco
+          ? { onAddFriend: () => addFriendFromReco(body, t.reco.profile.id) } // 推薦貼文：只能看，可以直接加好友
+          : { drawingId: tid, actions: commentActions(false), onCount: (n) => setCmtBadge(body, tid, n, true) }),
+      });
       return;
     }
     const b = e.target.closest('[data-cloud-view]');
@@ -2102,9 +2428,9 @@ async function paintFeed(body, c) {
       heartId: id,
     });
   };
-  loadLiked([...images.keys()]); // 我按過哪些愛心
+  loadLiked([...images.keys(), ...textPosts.keys()]); // 我按過哪些愛心
 
-  // 各張畫的留言數（只有好友的畫；不擋住圖片載入；留言功能還沒設定好時就安靜略過）
+  // 各則貼文的留言數（只有好友的貼文，含文字貼文；不擋住圖片載入；留言功能還沒設定好時就安靜略過）
   loadComments([...friendImages.keys()]).then((list) => {
     if (!c.alive || list.failed) return;
     const counts = countBy(list);
@@ -2159,13 +2485,15 @@ async function paintFeed(body, c) {
   toLoad.forEach((img) => io.observe(img));
 }
 
-function postCard(p, { reco = false } = {}) {
+/** 圖片貼文卡片（和舊版的文字記錄）。actions = 推薦貼文的「加好友／不感興趣」 */
+function postCard(p, { reco = false, actions = reco } = {}) {
   const n = p.drawings.length;
   const reason = reco && p.mutualCount > 0 ? `${p.mutualCount} 位共同好友` : '';
-  const meta = [n ? `${n} 張畫` : '寫了一段話', p.lastAt ? metaTime(p.lastAt) : '', reason].filter(Boolean).join(' · ');
+  const imgAt = Math.max(0, ...p.drawings.map((d) => Date.parse(d.createdAt) || 0));
+  const meta = [n ? `${n} 張畫` : '文字記錄', (imgAt || p.lastAt) ? metaTime(imgAt || p.lastAt) : '', reason].filter(Boolean).join(' · ');
   const single = n === 1 ? p.drawings[0] : null;
   const id = p.profile.id;
-  return `<article class="post ${reco ? 'post-reco' : ''}">
+  return `<article class="post ${reco ? 'post-reco' : ''}" data-person="${esc(id)}">
     <header class="post-head">
       ${avatar(p.profile, 42)}
       <div class="post-who"><b>${esc(p.profile.displayName)}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(p.profile.username)} · ${esc(meta)}</span></div>
@@ -2178,7 +2506,7 @@ function postCard(p, { reco = false } = {}) {
         </button>${heartBtn(d.id)}</div>`).join('')}
     </div>` : ''}
     ${p.note ? `<p class="post-note">${esc(p.note)}</p>` : ''}
-    ${reco ? `<div class="post-actions" data-reco-actions="${esc(id)}">
+    ${reco && actions ? `<div class="post-actions" data-reco-actions="${esc(id)}">
       <button class="btn btn-small btn-primary" data-reco-add="${esc(id)}">${icon('userPlus', 16)}<span>加好友</span></button>
       <button class="btn btn-small btn-ghost" data-reco-skip="${esc(id)}">不感興趣</button>
     </div>` : ''}
@@ -2470,9 +2798,10 @@ async function viewCalendar(el, c) {
     const from = `${month}-01`;
     const to = `${month}-${String(daysIn).padStart(2, '0')}`;
 
-    const [drawings, notes, act] = await Promise.all([
+    const [drawings, notes, textPosts, act] = await Promise.all([
       archive.drawingsInRange(me.id, from, to),
       archive.notesInRange(me.id, from, to),
+      archive.textsInRange(me.id, from, to),
       archive.activity(me.id),
     ]);
     if (!c.alive || seq !== calSeq) return;
@@ -2484,7 +2813,7 @@ async function viewCalendar(el, c) {
       if (!byDay.has(d.day)) byDay.set(d.day, []);
       byDay.get(d.day).push(d);
     }
-    const noteDays = new Set(notes.map((n) => n.day));
+    const noteDays = new Set([...notes.map((n) => n.day), ...textPosts.map((t) => t.day)]); // 有文字記錄（舊版）或文字貼文的日子
     const streak = streakOf(act.drawingDays, today);
     const sel = state.selDay || today;
 
@@ -2496,7 +2825,7 @@ async function viewCalendar(el, c) {
       const hasNote = noteDays.has(key);
       const isToday = key === today;
       const cls = ['cal-cell', list.length && 'has', isToday && 'today', key > today && 'future', !list.length && hasNote && 'note-only', key === sel && 'sel'].filter(Boolean).join(' ');
-      const label = `${m} 月 ${d} 日${list.length ? `，${list.length} 張畫` : ''}${hasNote ? '，有文字記錄' : ''}${isToday ? '，今天' : ''}`;
+      const label = `${m} 月 ${d} 日${list.length ? `，${list.length} 張畫` : ''}${hasNote ? '，有文字' : ''}${isToday ? '，今天' : ''}`;
       cells += (list.length || hasNote || isToday)
         ? `<button class="${cls}" data-day="${key}" aria-label="${label}" aria-pressed="${key === sel}">
             ${list.length ? `<img src="${calCtx.url(list[0].thumb || list[0].blob)}" alt="">` : ''}
@@ -2531,15 +2860,15 @@ async function viewCalendar(el, c) {
     if (day === today) {
       await mountToday(pane, k, () => paintCalendar());
     } else {
-      const [list, note] = await Promise.all([archive.drawingsOfDay(me.id, day), archive.getNote(me.id, day)]);
+      const [list, note, textList] = await Promise.all([archive.drawingsOfDay(me.id, day), archive.getNote(me.id, day), archive.textsOfDay(me.id, day)]);
       if (!c.alive || seq !== daySeq) return;
-      if (!list.length && !note) { // 這天已經沒有內容了：回到今天
+      if (!list.length && !note && !textList.length) { // 這天已經沒有內容了：回到今天
         state.selDay = null;
         paintCalendar();
         paintDay();
         return;
       }
-      mountPastDay(pane, k, day, list, note, {
+      mountPastDay(pane, k, day, list, note, textList, {
         onBack: () => { state.selDay = null; state.calMonth = null; paintCalendar(); paintDay(); window.scrollTo(0, 0); },
         onData: () => { paintCalendar(); paintDay(); },
       });
@@ -2569,8 +2898,8 @@ async function viewCalendar(el, c) {
   await Promise.all([paintCalendar(), paintDay()]);
 }
 
-/** 以前的某一天：唯讀（可看大圖、下載、刪除），文字記錄當成文字顯示 */
-function mountPastDay(el, c, day, list, note, { onBack, onData }) {
+/** 以前的某一天：唯讀（可看大圖、下載、刪除）；舊版的文字記錄唯讀顯示，那天的文字貼文可以看全文、刪除 */
+function mountPastDay(el, c, day, list, note, textList, { onBack, onData }) {
   const urls = list.map((d) => c.url(d.blob));
   const thumbs = list.map((d) => c.url(d.thumb || d.blob));
   const p = dayParts(day);
@@ -2579,7 +2908,7 @@ function mountPastDay(el, c, day, list, note, { onBack, onData }) {
     <section class="day-head">
       <div class="day-head-text">
         <p class="eyebrow">${p.year} 年 ${p.month} 月 ${p.date} 日 · ${p.weekday}</p>
-        <h2>${list.length ? `這天畫了 ${list.length} 張` : '這天的文字記錄'}</h2>
+        <h2>${list.length ? `這天畫了 ${list.length} 張` : textList.length ? '這天的文字貼文' : '這天的文字記錄'}</h2>
       </div>
       <button class="btn btn-small" data-back>${icon('sun', 18)}<span>回到今天</span></button>
     </section>
@@ -2597,7 +2926,16 @@ function mountPastDay(el, c, day, list, note, { onBack, onData }) {
         </figcaption>
         <ul class="comment-list compact sheet-comments" data-cmts="${esc(d.id)}" aria-label="好友的留言" hidden></ul>
       </figure>`).join('')}</div>` : ''}
-    ${note ? `<div class="sheet-note"><p class="eyebrow">文字記錄</p><p>${esc(note)}</p></div>` : ''}`;
+    ${textList.length ? `<section class="section" aria-label="文字貼文"><div class="section-head"><h3>文字貼文</h3></div>
+      <ul class="text-list">${textList.map((t) => `<li class="text-item">
+        <div class="text-item-head"><span class="muted small">${esc(formatTime(t.createdAt))}${t.editedAt ? ' · 已編輯' : ''}</span>${sharing(t) ? shareBadge(t) : ''}</div>
+        <button type="button" class="text-item-body" data-text-open="${esc(t.id)}" aria-label="查看全文">${esc(t.body)}</button>
+        <div class="text-item-foot"><span class="text-own-actions">
+          <button type="button" class="cheer-act danger" data-text-rm="${esc(t.id)}">${icon('trash', 14)}<span>刪除</span></button>
+        </span></div>
+        <ul class="comment-list compact sheet-comments" data-cmts="${esc(t.id)}" aria-label="好友的留言" hidden></ul>
+      </li>`).join('')}</ul></section>` : ''}
+    ${note ? `<div class="sheet-note"><p class="eyebrow">文字記錄（舊版）</p><p>${esc(note)}</p></div>` : ''}`;
 
   // 上方的提示：還有畫在分享（例如昨晚發的、24 小時還沒到）就說還在分享中，否則說只在這台裝置
   const chip = $('#past-chip', el);
@@ -2611,7 +2949,7 @@ function mountPastDay(el, c, day, list, note, { onBack, onData }) {
   paintChip();
   c.every(() => { if (tickShare(el) > 0) { expireMine(); paintChip(); } }, 30_000);
 
-  // 好友在這些畫上留的字：先用本機快取，再向雲端更新（沒有留言就什麼都不顯示）
+  // 好友在這些貼文上留的字：先用本機快取，再向雲端更新（沒有留言就什麼都不顯示）
   const paintComments = (all) => {
     if (!c.alive) return;
     for (const ul of el.querySelectorAll('[data-cmts]')) {
@@ -2620,8 +2958,8 @@ function mountPastDay(el, c, day, list, note, { onBack, onData }) {
       ul.hidden = !mine.length;
     }
   };
-  if (list.length) {
-    const ids = list.map((d) => d.id);
+  if (list.length || textList.length) {
+    const ids = [...list, ...textList].map((d) => d.id);
     archive.commentsOfDrawings(ids).then(paintComments).catch(() => {});
     loadComments(ids, { mine: true }).then((all) => { if (!all.failed) paintComments(all); });
   }
@@ -2630,6 +2968,13 @@ function mountPastDay(el, c, day, list, note, { onBack, onData }) {
     const b = e.target.closest('button');
     if (!b || !c.alive) return;
     if (b.hasAttribute('data-back')) { onBack(); return; }
+    if (b.dataset.textOpen || b.dataset.textRm) {
+      const t = textList.find((x) => x.id === (b.dataset.textOpen || b.dataset.textRm));
+      if (!t) return;
+      if (b.dataset.textOpen) openMyText(t);
+      else if (await deleteText(t)) onData();
+      return;
+    }
     const i = Number(b.dataset.open ?? b.dataset.dl ?? b.dataset.rm ?? b.dataset.save);
     const d = list[i];
     if (!d) return;
@@ -2776,7 +3121,7 @@ async function viewMe(el, c) {
     navigator.storage?.persisted?.().catch(() => false),
     state.backend.recoveryStatus().catch((e) => { console.warn(e); return { supported: false }; }),
     // 通知（戳、回覆）：功能還沒開（schema.sql 沒更新）或暫時查不到，就當作沒有
-    state.notifOk === false ? [] : state.backend.listNotifications(30).catch((e) => {
+    state.notifOk === false ? [] : state.backend.listNotifications(100).catch((e) => {
       if (e?.code === 'FEATURE_UNSUPPORTED') state.notifOk = false; else console.warn(e);
       return [];
     }),
@@ -2788,7 +3133,6 @@ async function viewMe(el, c) {
   const autoOn = getAutoSave(me.id);
 
   el.innerHTML = `
-    <div id="notif-slot" class="notif-slot"></div>
     <section class="card profile-card">
       <button class="avatar-edit" data-avatar aria-label="更換大頭貼">
         ${avatar(me, 72)}
@@ -2806,6 +3150,8 @@ async function viewMe(el, c) {
       </div>
       <input type="file" id="avatar-input" accept="image/*" hidden>
     </section>
+
+    <div id="notif-slot" class="notif-slot"></div>
 
     <div class="hearts-line" data-hearts-line hidden></div>
 
@@ -2884,7 +3230,7 @@ async function viewMe(el, c) {
         ${pendingMeta ? `<div class="import-card" data-pending-card>
           <span class="rule-ico">${icon('upload')}</span>
           <div class="import-card-main">
-            <p class="import-card-title">有一份還沒匯入的存檔${pendingMeta.username ? `（@${esc(pendingMeta.username)}）` : ''}，共 <b>${pendingMeta.drawings}</b> 張畫、<b>${pendingMeta.notes}</b> 篇文字</p>
+            <p class="import-card-title">有一份還沒匯入的存檔${pendingMeta.username ? `（@${esc(pendingMeta.username)}）` : ''}，共 <b>${pendingMeta.drawings}</b> 張畫、<b>${(pendingMeta.notes || 0) + (pendingMeta.texts || 0)}</b> 篇文字</p>
             <div class="btn-row"><button class="btn btn-small btn-primary" data-pending-import>匯入到這個帳號</button><button class="btn btn-small btn-ghost" data-pending-discard>捨棄</button></div>
           </div></div>` : ''}
         <p>你所有的畫都保存在<b>這台裝置的瀏覽器</b>裡。清除瀏覽器資料或換手機前，記得先匯出備份。</p>
@@ -3063,7 +3409,8 @@ async function viewMe(el, c) {
       try {
         const data = await archive.exportArchive(me);
         downloadBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), `art-day-${me.username}-${state.today}.json`);
-        toast(`已匯出 ${data.drawings.length} 張畫`);
+        const nText = data.drawings.filter((d) => d.kind === 'text').length;
+        toast(`已匯出 ${data.drawings.length - nText} 張畫${nText ? `、${nText} 則文字貼文` : ''}`);
       } catch (err) { toast(err.message || '匯出失敗', 'error'); }
       setBusy(b, false);
     } else if (b.hasAttribute('data-import')) {
@@ -3086,8 +3433,8 @@ async function viewMe(el, c) {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      const added = await archive.importArchive(me.id, data, { makeThumb, dataURLToBlob });
-      toast(added ? `已匯入 ${added} 張畫` : '沒有新的畫需要匯入');
+      const { added, texts: addedTexts } = await archive.importArchive(me.id, data, { makeThumb, dataURLToBlob });
+      toast(added || addedTexts ? `已匯入 ${[added && `${added} 張畫`, addedTexts && `${addedTexts} 則文字貼文`].filter(Boolean).join('、')}` : '沒有新的內容需要匯入');
       render();
     } catch (err) {
       toast(err instanceof SyntaxError ? '檔案格式不正確' : (err.message || '匯入失敗'), 'error');

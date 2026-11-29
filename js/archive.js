@@ -26,7 +26,17 @@ const HIGH = '9999-99-99';
 const range = (userId, from = LOW, to = HIGH) => IDBKeyRange.bound([userId, from], [userId, to]);
 const byCreated = (a, b) => a.createdAt - b.createdAt;
 
-// ── 圖片 ─────────────────────────────────────────
+// ── 圖片與文字貼文 ───────────────────────────────
+//
+// 兩種貼文放在同一個 drawings 資料表：
+//   • 圖片貼文：{ id, userId, day, blob, thumb, width, height, createdAt, source, cloud }（沒有 kind，或 kind = 'image'）
+//   • 文字貼文：{ id, userId, day, kind: 'text', body, createdAt, cloud, sharedUntil?, editedAt? }（沒有 blob、thumb）
+// 為了不讓文字貼文混進只想處理「圖片」的地方（縮圖、存到相簿、張數、連續天數、成就），
+// drawingsOfDay / drawingsInRange 預設只回傳圖片；要文字貼文用 textsOfDay / textsInRange，兩種都要傳 { kind: 'all' }。
+
+export const isTextPost = (d) => d?.kind === 'text';
+export const isImagePost = (d) => !!d && d.kind !== 'text';
+const ofKind = (list, kind) => (kind === 'all' ? list : kind === 'text' ? list.filter(isTextPost) : list.filter(isImagePost));
 
 export function putDrawing(rec) {
   return run(db(), 'drawings', 'readwrite', ({ drawings }) => promisify(drawings.put(rec)));
@@ -40,15 +50,19 @@ export function deleteDrawing(id) {
   return run(db(), 'drawings', 'readwrite', ({ drawings }) => promisify(drawings.delete(id)));
 }
 
-export async function drawingsOfDay(userId, day) {
-  const list = await drawingsInRange(userId, day, day);
+export async function drawingsOfDay(userId, day, opts) {
+  const list = await drawingsInRange(userId, day, day, opts);
   return list.sort(byCreated);
 }
 
-export function drawingsInRange(userId, from, to) {
+/** opts.kind：'image'（預設）| 'text' | 'all' */
+export function drawingsInRange(userId, from, to, { kind = 'image' } = {}) {
   return run(db(), 'drawings', 'readonly', ({ drawings }) =>
-    promisify(drawings.index('byUserDay').getAll(range(userId, from, to))));
+    promisify(drawings.index('byUserDay').getAll(range(userId, from, to)))).then((list) => ofKind(list, kind));
 }
+
+export const textsOfDay = (userId, day) => drawingsOfDay(userId, day, { kind: 'text' });
+export const textsInRange = (userId, from, to) => drawingsInRange(userId, from, to, { kind: 'text' });
 
 /** 更新符合條件的圖片（例如把過去的「已同步」標記成「只在本機」） */
 export function updateDrawings(userId, filter, patch) {
@@ -123,19 +137,21 @@ export function commentsInRange(userId, from, to) {
 
 // ── 統計 ─────────────────────────────────────────
 
-/** 回傳 { drawingDays:Set, noteDays:Set, drawingCount } */
+/** 回傳 { drawingDays:Set, noteDays:Set, drawingCount }（只算圖片貼文） */
 export function activity(userId) {
   return run(db(), ['drawings', 'notes'], 'readonly', ({ drawings, notes }) => Promise.all([
     new Promise((resolve, reject) => {
       const days = new Set();
       let count = 0;
-      const req = drawings.index('byUserDay').openKeyCursor(range(userId));
+      const req = drawings.index('byUserDay').openCursor(range(userId));
       req.onerror = () => reject(req.error);
       req.onsuccess = () => {
         const cur = req.result;
         if (!cur) return resolve({ days, count });
-        days.add(cur.key[1]);
-        count++;
+        if (isImagePost(cur.value)) { // 文字貼文不算「畫畫的日子」與「張作品」
+          days.add(cur.key[1]);
+          count++;
+        }
         cur.continue();
       };
     }),
@@ -157,14 +173,18 @@ const blobToDataURL = (blob) => new Promise((resolve, reject) => {
 });
 
 export async function exportArchive(user) {
-  const [drawings, notes, comments] = await Promise.all([
-    drawingsInRange(user.id, LOW, HIGH),
+  const [all, notes, comments] = await Promise.all([
+    drawingsInRange(user.id, LOW, HIGH, { kind: 'all' }),
     notesInRange(user.id, LOW, HIGH),
     commentsInRange(user.id, LOW, HIGH),
   ]);
-  drawings.sort(byCreated);
+  all.sort(byCreated);
   const out = [];
-  for (const d of drawings) {
+  for (const d of all) {
+    if (isTextPost(d)) { // 文字貼文：沒有圖片，只存文字
+      out.push({ id: d.id, day: d.day, createdAt: d.createdAt, kind: 'text', body: d.body || '' });
+      continue;
+    }
     out.push({
       id: d.id, day: d.day, createdAt: d.createdAt, width: d.width, height: d.height,
       source: d.source || 'upload', image: await blobToDataURL(d.blob),
@@ -180,11 +200,12 @@ export async function exportArchive(user) {
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const validDrawing = (d) => !!d && !!d.id && DAY_RE.test(d.day) && typeof d.image === 'string';
+const validText = (d) => !!d && d.kind === 'text' && !!d.id && DAY_RE.test(d.day) && typeof d.body === 'string' && !!d.body.trim();
+const validDrawing = (d) => !!d && d.kind !== 'text' && !!d.id && DAY_RE.test(d.day) && typeof d.image === 'string';
 const validNote = (n) => !!n && DAY_RE.test(n.day) && typeof n.text === 'string' && !!n.text.trim();
 const NOT_BACKUP = '這不是 Art Day 的存檔。請選擇在「我的 → 匯出備份」得到的 .json 檔';
 
-/** 讀備份檔的文字並檢查格式；回傳 { data, summary:{ username, drawings, notes } }，不對就丟出白話的錯誤 */
+/** 讀備份檔的文字並檢查格式；回傳 { data, summary:{ username, drawings, texts, notes } }，不對就丟出白話的錯誤 */
 export function parseBackup(text) {
   let data;
   try { data = JSON.parse(text); } catch { throw new Error(NOT_BACKUP); }
@@ -195,21 +216,30 @@ export function parseBackup(text) {
     summary: {
       username,
       drawings: data.drawings.filter(validDrawing).length,
+      texts: data.drawings.filter(validText).length,
       notes: (Array.isArray(data.notes) ? data.notes : []).filter(validNote).length,
     },
   };
 }
 
-/** 匯入備份；makeThumb(blob) 用來重新產生縮圖；onProgress(done, total) 回報進度。回傳新增的張數 */
+/** 匯入備份；makeThumb(blob) 用來重新產生縮圖；onProgress(done, total) 回報進度。回傳 { added: 新增的圖片張數, texts: 新增的文字貼文數 } */
 export async function importArchive(userId, data, { makeThumb, dataURLToBlob, onProgress }) {
   if (!data || data.app !== 'art-day' || !Array.isArray(data.drawings)) {
     throw new Error('這不是 Art Day 的備份檔');
   }
   let added = 0;
+  let addedTexts = 0;
   let done = 0;
   const total = data.drawings.length;
   for (const d of data.drawings) {
     onProgress?.(done++, total);
+    if (validText(d)) { // 文字貼文：只放進日曆，不會再上傳（已經過了分享期限）
+      if (!(await getDrawing(d.id))) {
+        await putDrawing({ id: d.id, userId, day: d.day, kind: 'text', body: d.body.slice(0, 500), createdAt: d.createdAt || Date.now(), cloud: 'local' });
+        addedTexts++;
+      }
+      continue;
+    }
     if (!validDrawing(d)) continue;
     const existing = await getDrawing(d.id);
     if (existing) continue;
@@ -231,5 +261,5 @@ export async function importArchive(userId, data, { makeThumb, dataURLToBlob, on
     if (!c.id || !c.drawingId || !/^\d{4}-\d{2}-\d{2}$/.test(c.day) || typeof c.body !== 'string' || !c.author) continue;
     await putComment(userId, { ...c, body: c.body.slice(0, 200) });
   }
-  return added;
+  return { added, texts: addedTexts };
 }

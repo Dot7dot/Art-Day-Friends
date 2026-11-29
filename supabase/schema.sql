@@ -5,6 +5,7 @@
 -- ════════════════════════════════════════════════════════════════
 --
 --  設計重點
+--  • 貼文有兩種：圖片貼文與文字貼文（kind），共用 drawings 表，規則一樣（24 小時、好友可見、留言、愛心、推薦）。
 --  • 圖片「大部分存在本機」：雲端只放每個人最近 24 小時內發佈的壓縮副本。
 --  • 每筆雲端資料都有 expires_at（上傳那一刻起算 24 小時，由資料庫固定，不看日期、不看時區），
 --    過期後好友就讀不到（RLS 擋住），並由排程／App 自動刪除。
@@ -274,16 +275,38 @@ revoke execute on function public.suggest_friends(int) from public, anon;
 grant execute on function public.suggest_friends(int) to authenticated;
 
 
--- ── 3. 分享中的畫（每張從上傳起保留 24 小時）───────────────────────────────
+-- ── 3. 分享中的貼文（圖片貼文、文字貼文；每則從發佈起保留 24 小時）──────────────
+--  • kind = 'image'：一張畫（image 是壓縮後的 data URL）。
+--  • kind = 'text' ：一則文字貼文（body，1–500 字，image 為空）。
+--  文字貼文和圖片貼文共用同一張表，所以 24 小時到期、好友／推薦的可見規則、留言與回覆、通知、愛心、
+--  推薦貼文、自動清除全部一樣適用。
 create table if not exists public.drawings (
   id         uuid primary key,
   user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
   day        date not null,
-  image      text not null check (image ~ '^data:image/(jpeg|png|webp);base64,' and char_length(image) <= 1500000),
+  kind       text not null default 'image' check (kind in ('image', 'text')),
+  image      text,
+  body       text,
+  edited_at  timestamptz,
   width      integer check (width between 1 and 8000),
   height     integer check (height between 1 and 8000),
   created_at timestamptz not null default now(),
   expires_at timestamptz not null
+);
+
+-- 一次性升級（可重複執行）：舊版只有圖片 → 加上文字貼文需要的欄位與檢查
+alter table public.drawings add column if not exists kind text not null default 'image' check (kind in ('image', 'text'));
+alter table public.drawings add column if not exists body text;
+alter table public.drawings add column if not exists edited_at timestamptz;
+alter table public.drawings alter column image drop not null;
+alter table public.drawings drop constraint if exists drawings_image_check;
+alter table public.drawings drop constraint if exists drawings_content_check;
+alter table public.drawings add constraint drawings_content_check check (
+  (kind = 'image' and body is null and image is not null
+     and image ~ '^data:image/(jpeg|png|webp);base64,' and char_length(image) <= 1500000)
+  or
+  (kind = 'text' and image is null and body is not null
+     and char_length(btrim(body)) between 1 and 500)
 );
 
 create index if not exists drawings_user_expires_idx on public.drawings (user_id, expires_at);
@@ -311,9 +334,17 @@ create policy "drawings: delete own" on public.drawings
 revoke all on public.drawings from anon;
 revoke update on public.drawings from authenticated;
 grant select, insert, delete on public.drawings to authenticated;
+grant update (body) on public.drawings to authenticated;   -- 只有文字貼文的內容可以改（見下面的 update policy 與觸發器）
 
--- 寫入時把關：expires_at 一律由資料庫設成「現在 + 24 小時」（不理會前端送來的值），
--- 同一時間最多 6 張還在分享中的畫
+-- 自己還在分享中的文字貼文，可以修改內容（圖片貼文不能改）
+drop policy if exists "drawings: update own live text" on public.drawings;
+create policy "drawings: update own live text" on public.drawings
+  for update to authenticated
+  using (user_id = (select auth.uid()) and kind = 'text' and expires_at > now())
+  with check (user_id = (select auth.uid()) and kind = 'text');
+
+-- 寫入時把關：expires_at 一律由資料庫設成「現在 + 24 小時」（不理會前端送來的值）。
+-- 同一時間最多 6 張還在分享中的圖片貼文；文字貼文另外算，最多 10 則還在分享中。
 create or replace function public.guard_drawing()
 returns trigger
 language plpgsql
@@ -322,9 +353,18 @@ as $$
 begin
   new.created_at := now();
   new.expires_at := now() + interval '24 hours';
-  if (select count(*) from public.drawings d
-       where d.user_id = new.user_id and d.expires_at > now()) >= 6 then
-    raise exception 'daily cloud limit reached (6 live drawings)';
+  new.edited_at := null;
+  if new.kind = 'text' then
+    new.body := btrim(new.body);
+    if (select count(*) from public.drawings d
+         where d.user_id = new.user_id and d.kind = 'text' and d.expires_at > now()) >= 10 then
+      raise exception 'text post limit reached (10 live text posts)';
+    end if;
+  else
+    if (select count(*) from public.drawings d
+         where d.user_id = new.user_id and d.kind = 'image' and d.expires_at > now()) >= 6 then
+      raise exception 'daily cloud limit reached (6 live drawings)';
+    end if;
   end if;
   return new;
 end;
@@ -334,6 +374,44 @@ drop trigger if exists drawings_guard on public.drawings;
 create trigger drawings_guard
   before insert on public.drawings
   for each row execute function public.guard_drawing();
+
+-- 修改文字貼文時把關：只有 body 能變；kind、擁有者、日期、期限都不能動，並記下「已編輯」的時間。
+-- （auth.uid() 為空 = 資料庫管理員在 SQL Editor 執行的維護指令，不受限制）
+create or replace function public.guard_drawing_update()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if old.kind <> 'text' or old.expires_at <= now() then
+    raise exception 'only live text posts can be edited';
+  end if;
+  new.id := old.id;
+  new.user_id := old.user_id;
+  new.kind := old.kind;
+  new.day := old.day;
+  new.image := old.image;
+  new.width := old.width;
+  new.height := old.height;
+  new.created_at := old.created_at;
+  new.expires_at := old.expires_at;
+  new.body := btrim(new.body);
+  if new.body is distinct from old.body then
+    new.edited_at := now();
+  else
+    new.edited_at := old.edited_at;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists drawings_guard_update on public.drawings;
+create trigger drawings_guard_update
+  before update on public.drawings
+  for each row execute function public.guard_drawing_update();
 
 
 -- 一次性升級（可重複執行）：舊版的 expires_at 是「當天午夜」，改成「上傳起 24 小時」。
@@ -403,13 +481,13 @@ update public.day_notes set expires_at = updated_at + interval '24 hours'
 alter table public.day_notes enable trigger day_notes_guard;
 
 
--- 推薦貼文：同意公開分享、不是我、和我沒有任何好友關係（含待回覆）、而且 24 小時內還有畫的人。
+-- 推薦貼文：同意公開分享、不是我、和我沒有任何好友關係（含待回覆）、而且 24 小時內還有貼文（圖片或文字）的人。
 -- 共同好友多的在前，再依最近發佈時間。只回傳共同好友的「數量」，不洩漏是誰。
 -- （不會用到 drawings 的 RLS：security definer 在資料庫內算，圖片仍由前端用一般查詢讀取）
 drop function if exists public.recommended_posts(int);
 create function public.recommended_posts(max_count int default 6)
 returns table (user_id uuid, username text, display_name text, avatar text, frame text,
-               mutual_count int, drawing_count int, last_at timestamptz)
+               mutual_count int, drawing_count int, text_count int, last_at timestamptz)
 language plpgsql
 stable
 security definer
@@ -439,13 +517,16 @@ begin
      group by 1
   ),
   live as (
-    select d.user_id as uid, count(*)::int as cnt, max(d.created_at) as last_at
+    select d.user_id as uid,
+           (count(*) filter (where d.kind = 'image'))::int as cnt,
+           (count(*) filter (where d.kind = 'text'))::int as tcnt,
+           max(d.created_at) as last_at
       from public.drawings d
      where d.expires_at > now()
      group by d.user_id
   )
   select p.id, p.username, p.display_name, p.avatar, p.frame,
-         coalesce(m.n, 0)::int, l.cnt, l.last_at
+         coalesce(m.n, 0)::int, l.cnt, l.tcnt, l.last_at
     from public.profiles p
     join live l on l.uid = p.id
     left join mutual m on m.cid = p.id
@@ -1586,8 +1667,11 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.activity_days (user_id, kind, day) values (new.user_id, 'upload', new.day)
-  on conflict do nothing;
+  -- 成就（藍外框、花花外框）只看「圖片」；文字貼文不算上傳
+  if new.kind = 'image' then
+    insert into public.activity_days (user_id, kind, day) values (new.user_id, 'upload', new.day)
+    on conflict do nothing;
+  end if;
   return new;
 end;
 $$;
@@ -1628,7 +1712,7 @@ insert into public.activity_days (user_id, kind, day)
 on conflict do nothing;
 
 insert into public.activity_days (user_id, kind, day)
-  select d.user_id, 'upload', d.day from public.drawings d
+  select d.user_id, 'upload', d.day from public.drawings d where d.kind = 'image'
 on conflict do nothing;
 
 -- 設定 profiles.frame 時檢查：只能是 null 或自己擁有的外框；新增個人檔案時一律不能帶外框

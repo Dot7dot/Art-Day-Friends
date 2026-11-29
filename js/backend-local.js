@@ -29,26 +29,36 @@ const DEMO_ARTISTS = [
     id: 'demo-momo', username: 'momo_draws', displayName: '桃桃', frame: 'peach', themes: [1, 2],
     notes: ['今天用了新買的橘色代針筆，線條好順。', '下午的光很好，畫了窗邊的植物。', '只畫了十分鐘，但很開心。', '試著不打草稿直接畫！'],
     posts: () => true,
+    texts: ['今天的小發現：把水彩紙先噴濕，顏色會自己慢慢散開，好療癒。', '想畫畫的時候，先泡杯茶，畫面就會慢慢出現。'],
+    postsText: () => true,
   },
   {
     id: 'demo-ashu', username: 'ashu_sketch', displayName: '阿樹', frame: 'waves', themes: [0, 3],
     notes: ['通勤時的速寫。', '今天的主題：圓形。', '畫畫是今天最安靜的時刻。', '顏色亂配也很可愛。'],
     posts: () => true,
+    texts: ['今天沒有畫，只想跟大家說：慢慢來，比較快。', '找到一支超好用的筆，晚點拍給你們看！'],
+    postsText: (day) => Number(day.slice(-2)) % 2 === 1,
   },
   {
     id: 'demo-lin', username: 'lin_doodle', displayName: '小林', themes: [3, 2],
     notes: ['補畫昨天想到的點子。', '今天畫得很慢，但很喜歡。'],
     posts: (day) => Number(day.slice(-2)) % 2 === 0,
+    texts: ['今天畫得很慢，但很喜歡。'],
+    postsText: () => false,
   },
   {
     id: 'demo-nana', username: 'nana_paint', displayName: '娜娜', frame: 'purple', themes: [2, 1],
     notes: ['今天試了水彩暈染。', '用咖啡漬當底色，意外好看。', '小小的一張，慢慢畫。'],
     posts: () => true, // 每天都畫、也不會自動成為好友：用來示範「推薦貼文」
+    texts: ['咖啡漬的顏色真的很溫柔，推薦給想試試看的人。'],
+    postsText: (day) => Number(day.slice(-2)) % 2 === 0,
   },
   {
     id: 'demo-kai', username: 'kai_ink', displayName: '阿凱', themes: [0, 1],
     notes: ['黑色墨水加一點橘色。', '午休十分鐘塗鴉。'],
     posts: () => true,
+    texts: ['午休塗鴉十分鐘，下午的精神都回來了。'],
+    postsText: () => false,
   },
 ];
 
@@ -67,6 +77,8 @@ const CANNED_COMMENTS = [
 ];
 const COMMENT_MAX = 200;
 const COMMENT_CAP = 30;
+const TEXT_MAX = 500;
+const TEXT_CAP = 10;            // 同時分享中的文字貼文
 const WISH_MAX = 500;
 const WISH_CAP = 10;            // 24 小時內
 const CHEER_MAX = 200;
@@ -124,25 +136,37 @@ export async function createLocalBackend() {
   const friendships = () => read(K_FRIENDS, []);
   const nowIso = () => new Date().toISOString();
 
+  const isText = (d) => d.kind === 'text';
+  const isImage = (d) => !isText(d);
+
   async function ensureDemoPosts(day) {
     const n = Number(day.replaceAll('-', ''));
     for (const a of DEMO_ARTISTS) {
-      if (!a.posts(day)) continue;
       const existing = await run(cloud, 'drawings', 'readonly', ({ drawings }) => promisify(drawings.index('byUser').getAll(a.id)));
-      if (existing.some((d) => d.day === day)) continue;
-      const count = 1 + (n % 2);
       const startOfDay = parseDay(day).getTime();
       const base = Math.max(startOfDay + 60_000, Date.now() - 1000 * 60 * (40 + (n % 200)));
+      const needImages = a.posts(day) && !existing.some((d) => d.day === day && isImage(d));
+      const needText = a.postsText?.(day) && a.texts?.length && !existing.some((d) => d.day === day && isText(d));
+      if (!needImages && !needText) continue;
       await run(cloud, ['drawings', 'notes'], 'readwrite', ({ drawings, notes }) => {
-        for (let i = 0; i < count; i++) {
+        if (needImages) {
+          const count = 1 + (n % 2);
+          for (let i = 0; i < count; i++) {
+            drawings.put({
+              id: `${a.id}-${day}-${i}`, userId: a.id, day, width: 600, height: 600,
+              image: demoArt(`${a.id}:${day}:${i}`, a.themes[(n + i) % a.themes.length]),
+              createdAt: new Date(base + i * 1000 * 60 * 25).toISOString(),
+              expiresAt: new Date(base + i * 1000 * 60 * 25 + SHARE_MS).toISOString(), // 上傳起 24 小時
+            });
+          }
+        }
+        if (needText) {
+          const at = base + 90_000 + (n % 5) * 60_000;
           drawings.put({
-            id: `${a.id}-${day}-${i}`, userId: a.id, day, width: 600, height: 600,
-            image: demoArt(`${a.id}:${day}:${i}`, a.themes[(n + i) % a.themes.length]),
-            createdAt: new Date(base + i * 1000 * 60 * 25).toISOString(),
-            expiresAt: new Date(base + i * 1000 * 60 * 25 + SHARE_MS).toISOString(), // 上傳起 24 小時
+            id: `${a.id}-${day}-text`, userId: a.id, day, kind: 'text', body: a.texts[n % a.texts.length],
+            createdAt: new Date(at).toISOString(), expiresAt: new Date(at + SHARE_MS).toISOString(),
           });
         }
-        notes.put({ userId: a.id, day, note: a.notes[n % a.notes.length], updatedAt: new Date(base).toISOString(), expiresAt: new Date(base + SHARE_MS).toISOString() });
       });
     }
   }
@@ -467,7 +491,7 @@ export async function createLocalBackend() {
     },
 
     /**
-     * 推薦貼文（規則同雲端版 recommended_posts）：同意公開、不是我、沒有任何好友關係、24 小時內有畫。
+     * 推薦貼文（規則同雲端版 recommended_posts）：同意公開、不是我、沒有任何好友關係、24 小時內有貼文（圖片或文字）。
      * 共同好友多的在前，再依最近發佈時間。回傳和 fetchFriendsToday 一樣的貼文格式，多一個 mutualCount。
      */
     async recommendedPosts(limit = 6) {
@@ -493,14 +517,17 @@ export async function createLocalBackend() {
           promisify(drawings.index('byUser').getAll(u.id)),
           promisify(notes.getAll(IDBKeyRange.bound([u.id, ''], [u.id, '￿']))),
         ]));
-        const live = ds.filter((d) => d.expiresAt > now).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-        if (!live.length) continue;
+        const posts = ds.filter((d) => d.expiresAt > now).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        if (!posts.length) continue;
+        const live = posts.filter(isImage);
+        const texts = posts.filter(isText).map(({ id, body, createdAt, expiresAt, editedAt }) => ({ id, body, createdAt, expiresAt, editedAt: editedAt || null }));
         const note = ns.filter((x) => x.expiresAt > now).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-        const times = [...live.map((d) => d.createdAt), note?.updatedAt].filter(Boolean).sort();
+        const times = [...posts.map((d) => d.createdAt), note?.updatedAt].filter(Boolean).sort();
         out.push({
           profile: p,
           mutualCount: mutual.get(u.id) || 0,
           drawings: live.map(({ id, width, height, createdAt, image }) => ({ id, width, height, createdAt, image })),
+          texts,
           note: note?.note || '',
           lastAt: times[times.length - 1] || null,
         });
@@ -528,7 +555,7 @@ export async function createLocalBackend() {
         const mine = await promisify(drawings.index('byUser').getAll(me.id));
         const dup = mine.find((d) => d.id === id);
         if (dup) return dup.expiresAt;
-        if (mine.filter((d) => d.expiresAt > new Date(t).toISOString()).length >= 6) throw new Error('雲端同時分享的張數已達上限（6 張）');
+        if (mine.filter((d) => isImage(d) && d.expiresAt > new Date(t).toISOString()).length >= 6) throw new Error('雲端同時分享的張數已達上限（6 張）');
         const exp = new Date(t + SHARE_MS).toISOString();
         drawings.put({ id, userId: me.id, day, image, width, height, createdAt: new Date(t).toISOString(), expiresAt: exp });
         return exp;
@@ -549,6 +576,53 @@ export async function createLocalBackend() {
         for (const c of await promisify(comments.index('byDrawing').getAll(id))) comments.delete(c.id);
         drawings.delete(id);
       });
+    },
+
+    // ── 文字貼文（規則同雲端版：1–500 字、同時最多 10 則、24 小時、只能改自己還在分享中的內容、期限不延長）──
+
+    async uploadTextPost({ id, day, body }) {
+      body = String(body ?? '').trim();
+      if (!body || [...body].length > TEXT_MAX) throw new Error('文字貼文需要 1–500 個字');
+      const t = Date.now();
+      const rec = await run(cloud, 'drawings', 'readwrite', async ({ drawings }) => {
+        const mine = await promisify(drawings.index('byUser').getAll(me.id));
+        const dup = mine.find((d) => d.id === id);
+        if (dup) return dup;
+        if (mine.filter((d) => isText(d) && d.expiresAt > new Date(t).toISOString()).length >= TEXT_CAP) throw new Error('同時最多分享 10 則文字貼文，等舊的過期或刪掉一則再發吧');
+        const r = { id, userId: me.id, day, kind: 'text', body, createdAt: new Date(t).toISOString(), expiresAt: new Date(t + SHARE_MS).toISOString() };
+        drawings.put(r);
+        return r;
+      });
+      // 讓示範更有感：過幾秒，示範好友就會來留言
+      const owner = me.id;
+      setTimeout(() => {
+        if (me?.id === owner) getDrawing(id).then((d) => d && ensureCannedComments([d])).catch(() => {});
+      }, 4000);
+      return { expiresAt: rec.expiresAt, createdAt: rec.createdAt };
+    },
+
+    async updateTextPost(id, body) {
+      body = String(body ?? '').trim();
+      if (!body || [...body].length > TEXT_MAX) throw new Error('文字貼文需要 1–500 個字');
+      const rec = await run(cloud, 'drawings', 'readwrite', async ({ drawings }) => {
+        const d = await promisify(drawings.get(id));
+        if (!d || d.userId !== me.id || !isText(d) || d.expiresAt <= nowIso()) return null;
+        const next = { ...d, body, editedAt: body !== d.body ? nowIso() : d.editedAt || null }; // 期限（expiresAt）不變
+        drawings.put(next);
+        return next;
+      });
+      if (!rec) throw new Error('這則貼文已經不見了（可能已超過 24 小時）');
+      return { id: rec.id, body: rec.body, createdAt: rec.createdAt, expiresAt: rec.expiresAt, editedAt: rec.editedAt || null };
+    },
+
+    async fetchPostMeta(id) {
+      const d = await getDrawing(id);
+      if (!d || d.expiresAt <= nowIso()) return null;
+      if (d.userId !== me.id && !isFriend(d.userId, me.id) && !byId(d.userId)?.sharePublic) return null;
+      return {
+        id: d.id, kind: isText(d) ? 'text' : 'image', body: d.body || '', createdAt: d.createdAt, expiresAt: d.expiresAt, editedAt: d.editedAt || null,
+        author: byId(d.userId) || { id: d.userId, username: '', displayName: '已離開的朋友' },
+      };
     },
 
     // ── 留言：規則與真正的雲端版（RLS）一致 ──
@@ -598,6 +672,7 @@ export async function createLocalBackend() {
       });
     },
 
+    // 舊版的「每日文字」：App 已經不再建立新的（改成文字貼文），保留這個函式只是為了相容
     async saveNote({ day, note }) {
       // 最後一次儲存後再分享 24 小時（同雲端版的 guard_note）
       await run(cloud, 'notes', 'readwrite', ({ notes }) => promisify(
@@ -615,7 +690,8 @@ export async function createLocalBackend() {
       const live = ds.filter((d) => d.expiresAt > now);
       await ensureCannedComments(live);
       return {
-        drawings: live.map(({ id, day, width, height, createdAt, expiresAt }) => ({ id, day, width, height, createdAt, expiresAt })),
+        drawings: live.filter(isImage).map(({ id, day, width, height, createdAt, expiresAt }) => ({ id, day, width, height, createdAt, expiresAt })),
+        texts: live.filter(isText).map(({ id, day, body, createdAt, expiresAt, editedAt }) => ({ id, day, body, createdAt, expiresAt, editedAt: editedAt || null })),
         notes: ns.filter((n) => n.expiresAt > now).map((n) => ({ day: n.day, note: n.note })),
       };
     },
@@ -624,6 +700,7 @@ export async function createLocalBackend() {
     async fetchDrawingBlob(id) {
       const d = await run(cloud, 'drawings', 'readonly', ({ drawings }) => promisify(drawings.get(id)));
       if (!d || d.expiresAt <= nowIso()) throw new Error('這張畫已經不在雲端了');
+      if (typeof d.image !== 'string') throw new Error('這則貼文沒有圖片');
       return dataURLToBlob(d.image);
     },
 
@@ -638,13 +715,16 @@ export async function createLocalBackend() {
           promisify(drawings.index('byUser').getAll(p.id)),
           promisify(notes.getAll(IDBKeyRange.bound([p.id, ''], [p.id, '￿']))),
         ]));
-        const live = ds.filter((d) => d.expiresAt > now).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const posts = ds.filter((d) => d.expiresAt > now).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const live = posts.filter(isImage);
+        const texts = posts.filter(isText).map(({ id, body, createdAt, expiresAt, editedAt }) => ({ id, body, createdAt, expiresAt, editedAt: editedAt || null }));
         const note = ns.filter((x) => x.expiresAt > now).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-        const times = [...live.map((d) => d.createdAt), note?.updatedAt].filter(Boolean).sort();
+        const times = [...posts.map((d) => d.createdAt), note?.updatedAt].filter(Boolean).sort();
         result.push({
           profile: p,
           drawings: live.map(({ id, width, height, createdAt, image }) => ({ id, width, height, createdAt, image })),
-          note: note?.note || '',
+          texts,
+          note: note?.note || '', // 舊版的每日文字（24 小時內還在的才會有，唯讀顯示）
           lastAt: times[times.length - 1] || null,
         });
       }
