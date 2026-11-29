@@ -1,4 +1,4 @@
-// 畫作詳細頁：大圖 + 留言串 + 輸入框
+// 貼文詳細頁：大圖（圖片貼文）或全文（文字貼文）+ 愛心 + 留言串 + 輸入框
 // 好友的動態與自己的「今天」共用同一個視窗。
 
 import { icon } from './icons.js';
@@ -33,7 +33,9 @@ export function commentHtml(c, { canDelete = false, compact = false, canReply = 
 /**
  * @param {object} o
  * @param {string} o.title        標題（例如「桃桃 · 今天 14:20」）
- * @param {string} o.src          圖片網址
+ * @param {string} [o.src]      圖片網址（圖片貼文）
+ * @param {string} [o.text]     文字內容（文字貼文：有值就顯示全文、不顯示圖片）
+ * @param {string} [o.editedNote] 文字貼文旁的小字，例如「已編輯」
  * @param {string} o.alt
  * @param {string} [o.drawingId]  有值才顯示留言區
  * @param {object} o.me           目前使用者
@@ -50,12 +52,14 @@ export function openDrawingModal(o) {
   const hasComments = !!o.drawingId;
   const m = openModal({
     title: o.title,
-    className: 'modal-drawing',
+    className: `modal-drawing${o.text != null ? ' modal-text' : ''}`,
     onClose: o.onClose,
     content: `
       <div class="drawing-detail">
         <div class="drawing-scroll">
-          <figure class="drawing-fig"><img src="${esc(o.src)}" alt="${esc(o.alt || '畫作')}"></figure>
+          ${o.text != null
+    ? `<article class="text-full" aria-label="文字貼文"><p class="text-full-body">${esc(o.text)}</p>${o.editedNote ? `<span class="muted small">${esc(o.editedNote)}</span>` : ''}</article>`
+    : `<figure class="drawing-fig"><img src="${esc(o.src)}" alt="${esc(o.alt || '畫作')}"></figure>`}
           ${o.onSave || o.onDownload || o.onAddFriend || (o.heartId && heartsOn()) || o.ownHearts != null ? `<div class="drawing-tools">
             ${o.heartId && heartsOn() ? heartBtn(o.heartId, 'heart-btn-wide', '愛心') : ''}
             ${o.ownHearts != null ? `<span class="heart-own" title="只有你看得到">${icon('heart', 16)}<span>收到 ${o.ownHearts} 顆愛心</span></span>` : ''}

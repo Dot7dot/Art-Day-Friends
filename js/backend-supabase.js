@@ -22,6 +22,7 @@ const ERRORS = [
   [/signups? not allowed/i, '目前沒有開放註冊'],
   [/rate limit|too many requests|security purposes/i, '操作太頻繁了，請稍等一下再試'],
   [/database error saving new user/i, '註冊失敗：使用者 ID 可能已被使用'],
+  [/text post limit/i, '同時最多分享 10 則文字貼文，等舊的過期或刪掉一則再發吧'],
   [/(daily )?cloud limit/i, '雲端同時分享的張數已達上限（6 張），這張先存在本機'],
   [/drawing is not live/i, '這張畫已經超過 24 小時，不能再留言了'],
   [/cheer limit/i, '24 小時內最多留 20 則打氣，明天再來吧'],
@@ -52,6 +53,16 @@ const RECOVERY_UNSUPPORTED = Object.assign(new Error(MSG.unsupported), { code: '
 const COMMENT_COLS = 'id, drawing_id, day, body, created_at, author';
 // 資料庫還沒更新（沒有 reply_to 欄位）時退回不含 reply_to 的欄位，並記住（本次使用期間）
 const COMMENT_COLS_REPLY = `${COMMENT_COLS}, reply_to`;
+
+// 貼文欄位：kind／body／edited_at 是「文字貼文」新增的；資料庫還沒更新（沒有 kind 欄位）時退回舊的欄位，並記住（本次使用期間）
+const POST_COLS = 'id, user_id, width, height, created_at, expires_at';
+const POST_COLS_TEXT = `${POST_COLS}, kind, body, edited_at`;
+const TEXT_UNSUPPORTED = Object.assign(new Error('文字貼文還沒開放，請管理員更新資料庫'), { code: 'FEATURE_UNSUPPORTED' });
+const isTextColError = (e) => !!e && /\b(kind|body|edited_at)\b/i.test(e.message || '')
+  && (/^(42703|PGRST204)$/.test(e.code || '') || /column|schema cache/i.test(e.message || ''));
+const mapImage = (d) => ({ id: d.id, width: d.width, height: d.height, createdAt: d.created_at, expiresAt: d.expires_at });
+const mapText = (d) => ({ id: d.id, body: d.body, createdAt: d.created_at, expiresAt: d.expires_at, editedAt: d.edited_at || null });
+const isTextRow = (d) => d.kind === 'text';
 
 // 資料表／欄位／函式還沒建立（還沒重新執行最新的 schema.sql）
 const isMissingSchema = (e) => !!e && (/^(42P01|42703|42883|PGRST202|PGRST204|PGRST205)$/.test(e.code || e.cause?.code || '')
@@ -105,6 +116,28 @@ export async function createSupabaseBackend(url, anonKey) {
   });
 
   let replyOk = true; // drawing_comments 有 reply_to 欄位嗎
+  let textOk = true;  // drawings 有 kind／body 欄位嗎（文字貼文）
+
+  /**
+   * 這些人還在分享中（24 小時內）的貼文，不含圖片本身。資料庫還沒更新（沒有 kind 欄位）時退回只查圖片欄位，
+   * 並記住（本次使用期間）。回傳 { images: Map(user → 圖片貼文[]), texts: Map(user → 文字貼文[]) }。
+   */
+  async function livePosts(userIds) {
+    const now = new Date().toISOString();
+    const q = (cols) => sb.from('drawings').select(cols).in('user_id', userIds).gt('expires_at', now).order('created_at');
+    const withText = textOk; // 同時有好幾個查詢時，別人先發現沒有欄位也要照樣退回
+    let res = await q(withText ? POST_COLS_TEXT : POST_COLS);
+    if (res.error && withText && isTextColError(res.error)) { textOk = false; res = await q(POST_COLS); }
+    const rows = check(res);
+    const images = new Map();
+    const texts = new Map();
+    for (const d of rows) {
+      const bucket = isTextRow(d) ? texts : images;
+      if (!bucket.has(d.user_id)) bucket.set(d.user_id, []);
+      bucket.get(d.user_id).push(isTextRow(d) ? mapText(d) : mapImage(d));
+    }
+    return { images, texts };
+  }
   let me = null;
   let authBusy = false; // 自己正在登入／註冊時，不重複處理登入事件
 
@@ -351,7 +384,7 @@ export async function createSupabaseBackend(url, anonKey) {
     },
 
     /**
-     * 推薦貼文：不是好友、同意公開分享、24 小時內有畫的人，連同這些畫（只有資料，圖片之後逐張載入）與文字。
+     * 推薦貼文：不是好友、同意公開分享、24 小時內有貼文的人，連同這些畫（只有資料，圖片之後逐張載入）與文字貼文。
      * 資料庫還沒更新（沒有 recommended_posts）時丟出錯誤（code PGRST202／42883），畫面就不顯示這一區。
      */
     async recommendedPosts(limit = 6) {
@@ -359,24 +392,25 @@ export async function createSupabaseBackend(url, anonKey) {
       if (!rows.length) return [];
       const ids = rows.map((r) => r.user_id);
       const now = new Date().toISOString();
-      const [drawings, notes] = await Promise.all([
-        sb.from('drawings').select('id, user_id, width, height, created_at, expires_at').in('user_id', ids).gt('expires_at', now).order('created_at'),
+      const [posts, notes] = await Promise.all([
+        livePosts(ids),
         sb.from('day_notes').select('user_id, note, updated_at').in('user_id', ids).gt('expires_at', now).order('updated_at', { ascending: false }),
       ]);
-      const ds = check(drawings);
       const ns = check(notes);
       return rows.map((r) => {
-        const mine = ds.filter((d) => d.user_id === r.user_id);
+        const mine = posts.images.get(r.user_id) || [];
+        const texts = posts.texts.get(r.user_id) || [];
         const note = ns.find((n) => n.user_id === r.user_id);
-        const times = [...mine.map((d) => d.created_at), note?.updated_at].filter(Boolean).sort();
+        const times = [...mine.map((d) => d.createdAt), ...texts.map((t) => t.createdAt), note?.updated_at].filter(Boolean).sort();
         return {
           profile: mapProfile({ id: r.user_id, username: r.username, display_name: r.display_name, avatar: r.avatar, ...('frame' in r ? { frame: r.frame } : {}) }),
           mutualCount: r.mutual_count || 0,
-          drawings: mine.map((d) => ({ id: d.id, width: d.width, height: d.height, createdAt: d.created_at, expiresAt: d.expires_at })),
-          note: note?.note || '',
+          drawings: mine,
+          texts,
+          note: note?.note || '', // 舊版的每日文字（24 小時內還在的才會有）
           lastAt: times[times.length - 1] || r.last_at || null,
         };
-      }).filter((p) => p.drawings.length);
+      }).filter((p) => p.drawings.length || p.texts.length);
     },
 
     async acceptFriend(otherId) {
@@ -400,6 +434,53 @@ export async function createSupabaseBackend(url, anonKey) {
       // 留言跟著畫一起刪（畫的主人可以刪掉自己畫上的所有留言）；先刪留言，失敗就整個取消
       check(await sb.from('drawing_comments').delete().eq('drawing_id', id));
       check(await sb.from('drawings').delete().eq('id', id).eq('user_id', me.id));
+    },
+
+    // ── 文字貼文（和圖片貼文同一張表：24 小時、好友／推薦可見、留言、愛心都一樣）──
+
+    /** 發布文字貼文；回傳 { expiresAt, createdAt }。資料庫還沒更新時丟出 code 'FEATURE_UNSUPPORTED' */
+    async uploadTextPost({ id, day, body }) {
+      if (!textOk) throw TEXT_UNSUPPORTED;
+      const { data, error } = await sb.from('drawings').insert({ id, user_id: me.id, day, kind: 'text', body }).select('created_at, expires_at').maybeSingle();
+      if (error) {
+        if (isTextColError(error) || (error.code === '23514' && /drawings_content_check|drawings_image_check/.test(error.message || ''))) {
+          // 缺欄位 = 還沒更新；舊的 image 檢查擋下 = 同樣還沒更新。其餘（空白、超過 500 字）是內容不合規定
+          if (isTextColError(error) || /drawings_image_check/.test(error.message || '')) { textOk = false; throw TEXT_UNSUPPORTED; }
+          throw Object.assign(new Error('文字貼文需要 1–500 個字'), { cause: error });
+        }
+        if (error.code === '23505') return { expiresAt: null, createdAt: null }; // 已經發過了
+        throw friendly(error);
+      }
+      return { expiresAt: data?.expires_at || null, createdAt: data?.created_at || null };
+    },
+
+    /** 修改自己還在分享中的文字貼文內容（期限不會延長）；回傳最新的貼文 */
+    async updateTextPost(id, body) {
+      if (!textOk) throw TEXT_UNSUPPORTED;
+      const { data, error } = await sb.from('drawings').update({ body }).eq('id', id).eq('user_id', me.id)
+        .select('id, body, created_at, expires_at, edited_at').maybeSingle();
+      if (error) {
+        if (isTextColError(error)) { textOk = false; throw TEXT_UNSUPPORTED; }
+        if (error.code === '23514') throw Object.assign(new Error('文字貼文需要 1–500 個字'), { cause: error });
+        throw friendly(error);
+      }
+      if (!data) throw new Error('這則貼文已經不見了（可能已超過 24 小時）');
+      return mapText(data);
+    },
+
+    /** 一則貼文的基本資料（不含圖片）：{ kind, body, createdAt, expiresAt, author } 或 null（已過期／看不到）。從通知打開貼文用 */
+    async fetchPostMeta(id) {
+      const q = (cols) => sb.from('drawings').select(cols).eq('id', id).maybeSingle();
+      const withText = textOk;
+      let res = await q(withText ? 'id, user_id, kind, body, created_at, expires_at, edited_at' : 'id, user_id, created_at, expires_at');
+      if (res.error && withText && isTextColError(res.error)) { textOk = false; res = await q('id, user_id, created_at, expires_at'); }
+      const d = check(res);
+      if (!d) return null;
+      const [p] = await profileQuery((cols) => sb.from('profiles').select(cols).eq('id', d.user_id));
+      return {
+        id: d.id, kind: d.kind === 'text' ? 'text' : 'image', body: d.body || '', createdAt: d.created_at, expiresAt: d.expires_at,
+        editedAt: d.edited_at || null, author: mapProfile(p) || { id: d.user_id, username: '', displayName: '已離開的朋友' },
+      };
     },
 
     // ── 留言（永久保存在雲端，不會跟著畫一起被清除）──
@@ -446,6 +527,7 @@ export async function createSupabaseBackend(url, anonKey) {
       check(await sb.from('drawing_comments').delete().eq('id', id));
     },
 
+    // 舊版的「每日文字」：App 已經不再建立新的（改成文字貼文），保留這個函式只是為了相容
     async saveNote({ day, note, expiresAt }) { // expiresAt 只是建議值：資料庫固定為儲存後 24 小時
       if (note.trim()) {
         check(await sb.from('day_notes').upsert({ user_id: me.id, day, note, expires_at: expiresAt }, { onConflict: 'user_id,day' }));
@@ -457,13 +539,15 @@ export async function createSupabaseBackend(url, anonKey) {
     /** 我自己還在分享中（24 小時內）的畫與文字，不分哪一天（給別台裝置同步用） */
     async fetchMyLive() {
       const now = new Date().toISOString();
-      const [drawings, notes] = await Promise.all([
-        sb.from('drawings').select('id, day, width, height, created_at, expires_at').eq('user_id', me.id).gt('expires_at', now).order('created_at'),
-        sb.from('day_notes').select('day, note').eq('user_id', me.id).gt('expires_at', now),
-      ]);
+      const q = (cols) => sb.from('drawings').select(cols).eq('user_id', me.id).gt('expires_at', now).order('created_at');
+      const withText = textOk;
+      let res = await q(withText ? 'id, day, kind, body, edited_at, width, height, created_at, expires_at' : 'id, day, width, height, created_at, expires_at');
+      if (res.error && withText && isTextColError(res.error)) { textOk = false; res = await q('id, day, width, height, created_at, expires_at'); }
+      const [rows, notes] = [check(res), check(await sb.from('day_notes').select('day, note').eq('user_id', me.id).gt('expires_at', now))];
       return {
-        drawings: check(drawings).map((d) => ({ id: d.id, day: d.day, width: d.width, height: d.height, createdAt: d.created_at, expiresAt: d.expires_at })),
-        notes: check(notes).map((n) => ({ day: n.day, note: n.note })),
+        drawings: rows.filter((d) => !isTextRow(d)).map((d) => ({ id: d.id, day: d.day, width: d.width, height: d.height, createdAt: d.created_at, expiresAt: d.expires_at })),
+        texts: rows.filter(isTextRow).map((d) => ({ ...mapText(d), day: d.day })),
+        notes: notes.map((n) => ({ day: n.day, note: n.note })),
       };
     },
 
@@ -476,6 +560,7 @@ export async function createSupabaseBackend(url, anonKey) {
       return getImageBlob(id, async () => {
         const row = check(await sb.from('drawings').select('image, user_id, expires_at').eq('id', id).maybeSingle());
         if (!row) throw new Error('這張畫已經不在雲端了');
+        if (typeof row.image !== 'string') throw new Error('這則貼文沒有圖片');
         if (!/^data:image\/(jpeg|png|webp);base64,/.test(row.image)) throw new Error('圖片格式不正確');
         return { blob: dataURLToBlob(row.image), expiresAt: row.expires_at, skipStore: row.user_id === me?.id };
       });
@@ -490,20 +575,21 @@ export async function createSupabaseBackend(url, anonKey) {
       if (!friends.length) return [];
       const ids = friends.map((f) => f.id);
       const now = new Date().toISOString();
-      const [drawings, notes] = await Promise.all([
-        sb.from('drawings').select('id, user_id, width, height, created_at, expires_at').in('user_id', ids).gt('expires_at', now).order('created_at'),
+      const [posts, notes] = await Promise.all([
+        livePosts(ids),
         sb.from('day_notes').select('user_id, note, updated_at').in('user_id', ids).gt('expires_at', now).order('updated_at', { ascending: false }),
       ]);
-      const ds = check(drawings);
       const ns = check(notes);
       return friends.map((p) => {
-        const mine = ds.filter((d) => d.user_id === p.id);
+        const mine = posts.images.get(p.id) || [];
+        const texts = posts.texts.get(p.id) || [];
         const note = ns.find((n) => n.user_id === p.id);
-        const times = [...mine.map((d) => d.created_at), note?.updated_at].filter(Boolean).sort();
+        const times = [...mine.map((d) => d.createdAt), ...texts.map((t) => t.createdAt), note?.updated_at].filter(Boolean).sort();
         return {
           profile: p,
-          drawings: mine.map((d) => ({ id: d.id, width: d.width, height: d.height, createdAt: d.created_at, expiresAt: d.expires_at })),
-          note: note?.note || '',
+          drawings: mine,
+          texts,
+          note: note?.note || '', // 舊版的每日文字（24 小時內還在的才會有，唯讀顯示）
           lastAt: times[times.length - 1] || null,
         };
       });
