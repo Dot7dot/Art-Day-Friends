@@ -17,7 +17,7 @@
 --  • 許願池（wishes）：使用者許願新功能，只有本人看得到自己的願望，網站管理員在 Dashboard 看全部。
 --  • 打氣區（cheers）：登入的使用者互相留言打氣，每則保留 3 天，本人可編輯、刪除。
 --  • 愛心（drawing_likes）：對好友（或公開）還在分享中的畫按愛心；愛心永久累積，只有畫的主人看得到總數，
---    可以用來購買頭像外框。外框（frames）：20 款，7 款靠成就解鎖，13 款用愛心購買，全部由資料庫判斷。
+--    可以用來購買頭像外框。外框（frames）：27 款，14 款靠成就解鎖（含 7 款「寶石連勝」），13 款用愛心購買，全部由資料庫判斷。
 -- ════════════════════════════════════════════════════════════════
 
 
@@ -1587,13 +1587,17 @@ grant execute on function public.my_drawing_hearts(uuid[]) to authenticated;
 -- ════════════════════════════════════════════════════════════════
 -- 10. 頭像外框
 -- ════════════════════════════════════════════════════════════════
---  • frame_catalog：20 款外框的 id 與價格（要和 js/frames.js 一致）。kind = 'achievement' 靠成就、'shop' 用愛心買。
+--  • frame_catalog：27 款外框的 id 與價格（要和 js/frames.js 一致）。kind = 'achievement' 靠成就、'shop' 用愛心買。
 --  • frame_unlocks：誰擁有哪些外框。用戶端不能新增、修改、刪除，只能透過 buy_frame() 與 claim_frame_achievements()。
 --  • profiles.frame 只能設成自己擁有的外框（或 null），由觸發器檢查。
 --  • activity_days：記錄「哪一天做過什麼」（畫會在 24 小時後被清掉，所以另外記），用來判斷連續 7 天與使用天數。
 --      upload        = 上傳畫的那一天（畫的 day，也就是上傳者當地的日期）
 --      comment_other = 在「別人的畫」上留言的那一天（以台灣時間 Asia/Taipei 計算；使用者主要在台灣）
 --      visit         = 打開 App 的那一天（由 claim_frame_achievements 記錄，只接受伺服器日期前後 1 天內）
+--  • 連勝寶石：「連續畫畫」= 連續的日子都有上傳圖片（activity_days 的 upload），見下面的 upload_streak_stats()。
+--      伺服器的「今天」一律是 (now() at time zone 'Asia/Taipei')::date（和留言連續天數一樣，使用者主要在台灣）；
+--      最近一次上傳在今天或昨天，連勝就還活著（昨天上傳的，撐到今天結束），否則為 0。
+--      「寶石連勝」外框看「最佳連勝」（曾經連續過幾天），所以斷掉連勝不會失去外框。
 create table if not exists public.frame_catalog (
   id    text primary key,
   name  text not null,
@@ -1627,7 +1631,15 @@ insert into public.frame_catalog (id, name, kind, price) values
   ('donut',   '甜甜圈',   'shop', 30),
   ('cat',     '貓耳',     'shop', 30),
   ('starry',  '星空',     'shop', 30),
-  ('crown',   '王冠',     'shop', 30)
+  ('crown',   '王冠',     'shop', 30),
+  -- 寶石連勝（連續畫畫 N 天；看最佳連勝）
+  ('gem_ruby',     '紅寶石外框',   'achievement', 0),
+  ('gem_amethyst', '紫水晶外框',   'achievement', 0),
+  ('gem_sapphire', '藍寶石外框',   'achievement', 0),
+  ('gem_emerald',  '祖母綠外框',   'achievement', 0),
+  ('gem_gold',     '黃金外框',     'achievement', 0),
+  ('gem_diamond',  '鑽石外框',     'achievement', 0),
+  ('gem_rainbow',  '彩虹寶石外框', 'achievement', 0)
 on conflict (id) do update set name = excluded.name, kind = excluded.kind, price = excluded.price;
 
 create table if not exists public.frame_unlocks (
@@ -1801,7 +1813,88 @@ $$;
 
 revoke execute on function public.has_7_day_streak(uuid, text) from public, anon, authenticated;
 
--- 領取成就外框：記錄「今天有使用」、檢查 7 個條件，回傳「這次新解鎖」的外框 id
+-- 連勝：這個人「上傳圖片」的連續日子（activity_days 的 upload；文字貼文不算）。
+--   streak   = 目前連勝。最近一次上傳在伺服器的今天或昨天（Asia/Taipei）才算還活著，否則 0。
+--   best     = 曾經的最佳連勝（斷掉也不會減少）
+--   last_day = 最近一次上傳的日期（沒有上傳過是 null）
+create or replace function public.upload_streak_stats(p_user uuid)
+returns table (streak int, best int, last_day date)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with d as (
+    select a.day, a.day - (row_number() over (order by a.day))::int as grp
+      from public.activity_days a
+     where a.user_id = p_user and a.kind = 'upload'
+  ), runs as (
+    select count(*)::int as n, max(day) as last_day from d group by grp
+  )
+  select coalesce((select r.n from runs r
+                    where r.last_day >= (now() at time zone 'Asia/Taipei')::date - 1
+                    order by r.last_day desc limit 1), 0)::int,
+         coalesce((select max(r.n) from runs r), 0)::int,
+         (select max(r.last_day) from runs r);
+$$;
+
+revoke execute on function public.upload_streak_stats(uuid) from public, anon, authenticated;
+
+-- 我自己的連勝：目前、最佳、最近一次上傳的日期
+create or replace function public.my_streak()
+returns table (streak int, best int, last_day date)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  return query select s.streak, s.best, s.last_day from public.upload_streak_stats(auth.uid()) s;
+end;
+$$;
+
+-- 這些人現在的連勝（只回傳連勝 >= 1 的人）。用在名字旁邊的小寶石；
+-- 連勝天數和名字一樣是看得到的資訊，所以任何登入的人都能查；一次最多 200 人。
+create or replace function public.user_streaks(p_ids uuid[])
+returns table (user_id uuid, streak int)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  if coalesce(cardinality(p_ids), 0) > 200 then
+    raise exception 'too many ids';
+  end if;
+  return query
+    with ids as (select distinct x as id from unnest(coalesce(p_ids, '{}'::uuid[])) as x),
+    d as (
+      select a.user_id as uid, a.day,
+             a.day - (row_number() over (partition by a.user_id order by a.day))::int as grp
+        from public.activity_days a join ids on ids.id = a.user_id
+       where a.kind = 'upload'
+    ),
+    runs as (
+      select uid, count(*)::int as n, max(day) as last_day from d group by uid, grp
+    )
+    select r.uid, r.n
+      from runs r
+     where r.last_day >= (now() at time zone 'Asia/Taipei')::date - 1;
+end;
+$$;
+
+revoke execute on function public.my_streak() from public, anon;
+revoke execute on function public.user_streaks(uuid[]) from public, anon;
+grant execute on function public.my_streak() to authenticated;
+grant execute on function public.user_streaks(uuid[]) to authenticated;
+
+-- 領取成就外框：記錄「今天有使用」、檢查成就條件，回傳「這次新解鎖」的外框 id
 --   black   建立帳號（有帳號就有）
 --   white   設定過忘記密碼的問題（recovery_answers 有資料）
 --   blue    第一次成功上傳畫到雲端（有任何一天的上傳紀錄）
@@ -1809,6 +1902,8 @@ revoke execute on function public.has_7_day_streak(uuid, text) from public, anon
 --   orange  用過 Art Day 超過 3 天（第 4 個不同的日子：上傳、留言、打開 App 的日子合計）
 --   flowers 連續 7 天上傳畫
 --   grass   連續 7 天在別人的畫上留言
+--   gem_*   寶石連勝：最佳連勝 >= 1／5／10／20／30／50／100 天
+--           （ruby／amethyst／sapphire／emerald／gold／diamond／rainbow；看最佳連勝，斷掉也不會失去）
 create or replace function public.claim_frame_achievements(p_local_day date default null)
 returns setof text
 language plpgsql
@@ -1819,6 +1914,7 @@ declare
   uid uuid := auth.uid();
   fid text;
   ok boolean;
+  best_streak int;
 begin
   if uid is null then
     raise exception 'not signed in';
@@ -1829,6 +1925,9 @@ begin
     on conflict do nothing;
   end if;
 
+  select t.best into best_streak from public.upload_streak_stats(uid) t;
+  best_streak := coalesce(best_streak, 0);
+
   for fid in select c.id from public.frame_catalog c where c.kind = 'achievement' order by c.id loop
     ok := case fid
       when 'black'   then true
@@ -1838,6 +1937,13 @@ begin
       when 'orange'  then (select count(distinct a.day) from public.activity_days a where a.user_id = uid) >= 4
       when 'flowers' then public.has_7_day_streak(uid, 'upload')
       when 'grass'   then public.has_7_day_streak(uid, 'comment_other')
+      when 'gem_ruby'     then best_streak >= 1
+      when 'gem_amethyst' then best_streak >= 5
+      when 'gem_sapphire' then best_streak >= 10
+      when 'gem_emerald'  then best_streak >= 20
+      when 'gem_gold'     then best_streak >= 30
+      when 'gem_diamond'  then best_streak >= 50
+      when 'gem_rainbow'  then best_streak >= 100
       else false
     end;
     if ok then

@@ -11,7 +11,8 @@ import { dayKey, addDays, dayParts, formatDayLong, formatDayShort, formatTime, f
 import { esc, toast, openModal, confirmDialog, avatar, uuid, copyText, downloadBlob, setBusy } from './ui.js';
 import { openSketchPad } from './sketch.js';
 import { ANIMALS, checkRecoveryInput, SCHOOL_MAX, MSG as RECOVERY_MSG } from './recovery.js';
-import { openDrawingModal, commentHtml, replyTarget } from './drawing-modal.js';
+import { openDrawingModal, threadsHtml, toggleThread } from './drawing-modal.js';
+import { initStreaks, gemSlot, gemSvg, gemTier, refreshMine as refreshMyStreak, myStreak, streakLineHtml, resetStreaks } from './streak.js';
 import { initExtras, startupExtras, claimFrames, heartBtn, heartsOn, loadLiked, toggleHeart, paintHearts, loadMyHearts, heartsLineHtml, framesOn, openFramePicker } from './extras.js';
 import { openChangelog, markUpdateSeen } from './changelog.js';
 import { cameraMode, openCameraModal } from './camera.js';
@@ -132,7 +133,9 @@ async function boot() {
       </div>`;
     return;
   }
+  initStreaks(state);
   state.backend.onAuthChange((me) => {
+    if (me?.id !== state.me?.id) resetStreaks();
     state.me = me;
     render();
   });
@@ -810,6 +813,7 @@ async function pushDrawing(rec) {
     if (sharedUntil) rec.sharedUntil = Date.parse(sharedUntil);
     await archive.putDrawing(rec);
     claimFrames(); // 第一次上傳 → 藍外框；連續 7 天 → 花花外框
+    refreshMyStreak(); // 連勝寶石：更新自己的連勝（領到新的一階會跳出慶祝）
     return true;
   } catch (e) {
     rec.cloud = /上限/.test(e.message) ? 'local' : 'pending';
@@ -1092,7 +1096,7 @@ function textCard(profile, t, { mine = false, reco = false, actions = false } = 
   return `<article class="post post-text ${mine ? 'post-mine' : ''} ${reco ? 'post-reco' : ''}" data-person="${esc(profile.id)}" data-text-card="${esc(t.id)}">
     <header class="post-head">
       ${avatar(profile, 42)}
-      <div class="post-who"><b>${esc(profile.displayName)}${mine ? '<span class="me-tag">我</span>' : ''}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(profile.username)} · ${esc(textWhen(t))}</span></div>
+      <div class="post-who"><b><span class="nm">${esc(profile.displayName)}</span>${gemSlot(profile.id)}${mine ? '<span class="me-tag">我</span>' : ''}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(profile.username)} · ${esc(textWhen(t))}</span></div>
       <span class="text-kind" aria-hidden="true">${icon('note', 16)}<span>文字</span></span>
     </header>
     <button type="button" class="text-paper" data-text-view="${esc(t.id)}" aria-label="查看全文${mine || !reco ? '與留言' : ''}">
@@ -1248,6 +1252,8 @@ async function mountToday(el, c, onData = () => {}) {
       <p class="chip" id="cloud-chip">${icon('clock', 16)}<span></span></p>
     </section>
 
+    <p class="streak-nudge" id="streak-nudge" hidden></p>
+
     <section class="section drop-zone" id="drop-zone">
       <div class="section-head">
         <h3>今天的畫</h3>
@@ -1276,6 +1282,17 @@ async function mountToday(el, c, onData = () => {}) {
   let counts = new Map();
   let lastSig = null;
 
+  /** 連勝還活著、但今天還沒畫：輕輕提醒一下 */
+  function paintNudge() {
+    const n = $('#streak-nudge', el);
+    const r = myStreak();
+    if (!n || !c.alive) return;
+    const show = !!r && r.streak > 0 && r.lastDay !== day && !drawings.length;
+    n.hidden = !show;
+    if (show) n.innerHTML = `${gemSvg(gemTier(r.streak), 22)}<span>今天還沒畫，畫一張就能維持 ${r.streak} 天連勝！</span>`;
+  }
+  refreshMyStreak({ quiet: true }).then(paintNudge);
+
   /** 好友留在我今天的貼文（圖片與文字）上的留言數 */
   async function refreshCounts() {
     const ids = [...drawings, ...texts].filter((d) => sharing(d) && d.cloud === 'synced').map((d) => d.id);
@@ -1293,6 +1310,7 @@ async function mountToday(el, c, onData = () => {}) {
     if (lastSig !== null && sig !== lastSig) onData();
     lastSig = sig;
     const shared = drawings.filter((d) => sharing(d) && d.cloud === 'synced').length;
+    paintNudge();
     $('#today-title', el).textContent = drawings.length ? `今天畫了 ${drawings.length} 張` : '今天畫了什麼？';
     $('#today-count', el).textContent = drawings.length ? `分享中 ${shared} 張 · 同時最多 ${CLOUD_MAX} 張` : '';
     grid.innerHTML = drawings.map((d) => {
@@ -1844,7 +1862,7 @@ function openCheerBoard() {
 /** 首頁「＋」上方的小按鈕：戳好友，督促他畫圖 */
 function mountPokeButton(el, c) {
   el.insertAdjacentHTML('beforeend', `
-    <button class="fab fab-sm" type="button" data-fab-poke aria-label="戳好友" aria-haspopup="dialog">${icon('pokePen', 24)}</button>`);
+    <button class="fab fab-sm" type="button" data-fab-poke aria-label="戳好友" aria-haspopup="dialog">${icon('poke', 24)}</button>`);
   const btn = $('[data-fab-poke]', el);
   btn.hidden = state.notifOk === false; // 資料庫還沒更新就先不顯示
   refreshBadge().then(() => { if (c.alive && state.notifOk === false) btn.hidden = true; });
@@ -1868,7 +1886,7 @@ const pokedRecently = (id) => Date.now() - (state.poked.get(id) || 0) < POKE_COO
 const pokeRowHtml = (p, done) => `<li class="person poke-row" data-poke-row="${esc(p.profile.id)}">
   ${avatar(p.profile, 42)}
   <div class="person-name">
-    <b>${esc(p.profile.displayName)}</b>
+    <b><span class="nm">${esc(p.profile.displayName)}</span>${gemSlot(p.profile.id)}</b>
     <span class="muted small">@${esc(p.profile.username)}</span>
   </div>
   ${p.posted ? '<span class="tag tag-small">有新畫</span>' : ''}
@@ -1972,7 +1990,7 @@ function notificationsHtml(list, expanded = false) {
     for (const n of unreadPokes) if (!actors.some((a) => a.id === n.actor.id)) actors.push(n.actor);
     const names = actors.length > 3 ? `${actors.slice(0, 3).map(nameOf).map(esc).join('、')} 等 ${actors.length} 人` : actors.map(nameOf).map(esc).join('、');
     html += `<section class="notif-block poke-block" aria-label="誰戳了你">
-      <h2 class="notif-title">${icon('pokePen', 22)}<span>誰戳了你</span><span class="count-pill">${unreadPokes.length}</span></h2>
+      <h2 class="notif-title">${icon('poke', 22)}<span>誰戳了你</span><span class="count-pill">${unreadPokes.length}</span></h2>
       <div class="card poke-card unread">
         <div class="poke-hero">
           <div class="avatar-stack">${actors.slice(0, 4).map((a) => avatar(a, 40)).join('')}</div>
@@ -2152,7 +2170,7 @@ function mountMine(slot, c) {
     return `<article class="post post-mine">
       <header class="post-head">
         ${avatar(me, 42)}
-        <div class="post-who"><b>${esc(me.displayName)}<span class="me-tag">我</span></b><span class="muted small">@${esc(me.username)} · ${meta}</span></div>
+        <div class="post-who"><b><span class="nm">${esc(me.displayName)}</span>${gemSlot(me.id)}<span class="me-tag">我</span></b><span class="muted small">@${esc(me.username)} · ${meta}</span></div>
       </header>
       ${n || processing ? `<div class="post-grid ${single ? 'single' : ''}">
         ${list.map((d) => {
@@ -2496,7 +2514,7 @@ function postCard(p, { reco = false, actions = reco } = {}) {
   return `<article class="post ${reco ? 'post-reco' : ''}" data-person="${esc(id)}">
     <header class="post-head">
       ${avatar(p.profile, 42)}
-      <div class="post-who"><b>${esc(p.profile.displayName)}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(p.profile.username)} · ${esc(meta)}</span></div>
+      <div class="post-who"><b><span class="nm">${esc(p.profile.displayName)}</span>${gemSlot(p.profile.id)}${reco ? '<span class="reco-tag">推薦</span>' : ''}</b><span class="muted small">@${esc(p.profile.username)} · ${esc(meta)}</span></div>
     </header>
     ${n ? `<div class="post-grid ${single ? 'single' : ''}">
       ${p.drawings.map((d) => `<div class="post-cell"><button class="post-img" data-cloud-view="${esc(d.id)}" aria-label="${reco ? '查看大圖' : '查看大圖與留言'}"
@@ -2552,7 +2570,7 @@ function suggestRow(p) {
 function suggestCard(p) {
   return `<li class="suggest-card" data-suggest="${p.id}">
     ${avatar(p, 48)}
-    <div class="suggest-who"><b>${esc(p.displayName)}</b><span class="muted small">@${esc(p.username)}</span></div>
+    <div class="suggest-who"><b><span class="nm">${esc(p.displayName)}</span>${gemSlot(p.id)}</b><span class="muted small">@${esc(p.username)}</span></div>
     <span class="suggest-reason">${esc(suggestReason(p))}</span>
     <div class="suggest-actions">
       <button class="btn btn-small btn-primary" data-suggest-add="${p.id}">${icon('userPlus', 16)}<span>加好友</span></button>
@@ -2608,7 +2626,7 @@ function onFeedSuggestClick(e) {
 function personRow(p, actions, extra = '') {
   return `<li class="person">
     ${avatar(p, 40)}
-    <div class="person-name"><b>${esc(p.displayName)}</b><span class="muted small">@${esc(p.username)}</span>${extra}</div>
+    <div class="person-name"><b><span class="nm">${esc(p.displayName)}</span>${gemSlot(p.id)}</b><span class="muted small">@${esc(p.username)}</span>${extra}</div>
     <div class="person-actions">${actions}</div>
   </li>`;
 }
@@ -2950,14 +2968,18 @@ function mountPastDay(el, c, day, list, note, textList, { onBack, onData }) {
   c.every(() => { if (tickShare(el) > 0) { expireMine(); paintChip(); } }, 30_000);
 
   // 好友在這些貼文上留的字：先用本機快取，再向雲端更新（沒有留言就什麼都不顯示）
+  const cmtExpanded = new Set(); // 展開中的留言串
+  let cmtAll = [];
   const paintComments = (all) => {
     if (!c.alive) return;
+    cmtAll = all;
     for (const ul of el.querySelectorAll('[data-cmts]')) {
       const mine = all.filter((x) => x.drawingId === ul.dataset.cmts);
-      ul.innerHTML = mine.map((x) => commentHtml(x, { compact: true, replyTo: replyTarget(mine, x) })).join('');
+      ul.innerHTML = threadsHtml(mine, cmtExpanded, { compact: true });
       ul.hidden = !mine.length;
     }
   };
+  el.addEventListener('click', (e) => { if (toggleThread(cmtExpanded, e)) paintComments(cmtAll); });
   if (list.length || textList.length) {
     const ids = [...list, ...textList].map((d) => d.id);
     archive.commentsOfDrawings(ids).then(paintComments).catch(() => {});
@@ -3139,7 +3161,7 @@ async function viewMe(el, c) {
         <span class="avatar-edit-badge" aria-hidden="true">${icon('image', 14)}</span>
       </button>
       <div class="profile-main">
-        <h1>${esc(me.displayName)}</h1>
+        <h1>${esc(me.displayName)}${gemSlot(me.id, 'lg')}</h1>
         <p class="muted">@${esc(me.username)}</p>
       </div>
       <div class="profile-actions">
@@ -3154,6 +3176,7 @@ async function viewMe(el, c) {
     <div id="notif-slot" class="notif-slot"></div>
 
     <div class="hearts-line" data-hearts-line hidden></div>
+    <div class="streak-line" data-streak-line hidden></div>
 
     <div class="stats">
       <div class="stat"><b>${act.drawingDays.size}</b><span>畫畫的日子</span></div>
@@ -3273,6 +3296,14 @@ async function viewMe(el, c) {
     const line = $('[data-hearts-line]', el);
     if (!h || !c.alive || !line) return;
     line.innerHTML = heartsLineHtml(h);
+    line.hidden = false;
+  });
+
+  // 「連續畫畫 N 天 · 最佳 M 天」（寶石）：資料庫還沒更新就不顯示
+  refreshMyStreak({ quiet: true }).then((r) => {
+    const line = $('[data-streak-line]', el);
+    if (!r || !c.alive || !line) return;
+    line.innerHTML = streakLineHtml(r);
     line.hidden = false;
   });
 

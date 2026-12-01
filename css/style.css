@@ -691,9 +691,9 @@ button.cal-cell:focus-visible { outline: 2px solid var(--orange); outline-offset
 .comments-title { font-size: 15px; margin-bottom: 8px; }
 .comment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .comment { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; }
-.comment + .comment { border-top: var(--lw) solid var(--line-soft); }
+.comment-thread + .comment-thread { border-top: var(--lw) solid var(--line-soft); }
 .comment-main { flex: 1; min-width: 0; }
-.comment-meta { display: flex; align-items: baseline; gap: 8px; line-height: 1.4; }
+.comment-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; line-height: 1.4; }
 .comment-meta b { font-size: 14px; overflow-wrap: anywhere; }
 .comment-body { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); line-height: 1.6; }
 .comment .icon-btn { margin-top: -2px; }
@@ -718,7 +718,7 @@ button.cal-cell:focus-visible { outline: 2px solid var(--orange); outline-offset
 .sheet-comments { gap: 0; margin-top: 2px; }
 .sheet-comments[hidden] { display: none; }
 .comment.compact { padding: 6px 0 6px 10px; border-left: 3px solid var(--line); }
-.comment.compact + .comment.compact { border-top: 0; }
+.comment-thread.compact-thread + .comment-thread { border-top: 0; }
 .comment.compact .comment-body { font-size: 14px; }
 
 /* ── 我的 ─────────────────────────────────────────── */
@@ -1053,8 +1053,6 @@ button.cal-cell:focus-visible { outline: 2px solid var(--orange); outline-offset
 
 /* ── 留言回覆 ─────────────────────────────────────── */
 
-.comment-reply-to { display: flex; align-items: center; gap: 4px; margin-top: 1px; font-size: 12.5px; font-weight: 700; color: var(--orange-ink); line-height: 1.4; }
-.comment-reply-to span { overflow-wrap: anywhere; }
 .comment-reply-btn {
   margin: 2px 0 0 -6px; padding: 2px 6px; border: 0; background: none; cursor: pointer;
   font-size: 13px; font-weight: 800; color: var(--muted); border-radius: var(--r-xs);
@@ -1259,3 +1257,92 @@ button.cal-cell:focus-visible { outline: 2px solid var(--orange); outline-offset
 .cl-old .cl-items { margin: 0; padding: 0 16px 14px 34px; }
 .update-notice .cl-items { margin-top: 6px; }
 .update-notice .modal-foot { margin-top: 16px; }
+
+
+/* ═══ 留言串（回覆縮排在主留言下面）═══════════════════ */
+.comment-thread { list-style: none; padding: 0; }
+.comment-thread .comment { padding-bottom: 4px; }
+.thread-toggle {
+  display: inline-block; margin: 0 0 6px 42px; padding: 3px 6px 3px 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 800; color: var(--muted); border-radius: var(--r-xs); letter-spacing: .02em;
+}
+.thread-toggle:hover, .thread-toggle:focus-visible { color: var(--orange-ink); }
+.comment-replies { list-style: none; margin: 0 0 6px 42px; padding: 0 0 0 10px; border-left: 2px solid var(--line-soft); display: grid; gap: 0; }
+.comment-reply-li { list-style: none; }
+.comment.comment-reply { padding: 6px 0; gap: 8px; }
+.comment-reply .comment-meta b { font-size: 13.5px; }
+.comment-reply .comment-body { font-size: 14.5px; }
+.comment-mention { font-weight: 800; color: var(--orange-ink); }
+.comment.compact + .thread-toggle, .comment.compact ~ .thread-toggle { margin-left: 10px; }
+.comment.compact ~ .comment-replies { margin-left: 10px; }
+.comment-thread .comment.compact { padding-bottom: 6px; }
+
+/* ═══ 連勝寶石 ═══════════════════════════════════════ */
+.gem-slot { display: inline-flex; flex: none; vertical-align: middle; margin-left: 6px; overflow: visible !important; text-overflow: clip !important; }
+.gem-slot:empty { display: none; }
+.gem-slot.gem-sm { margin-left: 0; }
+.gem-slot.gem-lg { margin-left: 8px; vertical-align: 3px; }
+.gem {
+  --gc: #e8425f;
+  display: inline-flex; align-items: center; gap: 1px; flex: none; white-space: nowrap; line-height: 1;
+  font-size: 12px; font-weight: 900; font-style: normal; letter-spacing: -.01em; font-variant-numeric: tabular-nums;
+}
+.gem b { font-weight: 900; color: var(--gc); }
+.gem-lg .gem { font-size: 15px; gap: 2px; }
+.gem-sm .gem { font-size: 11px; gap: 0; }
+.gem-svg { display: block; overflow: visible; flex: none; filter: drop-shadow(0 0 1px color-mix(in srgb, var(--gc) 60%, transparent)); }
+.gem-t0 { --gc: #c9253f; }
+.gem-t1 { --gc: #7d4cc4; }
+.gem-t2 { --gc: #2a62c9; }
+.gem-t3 { --gc: #13804f; }
+.gem-t4 { --gc: #a06c00; }
+.gem-t5 { --gc: #2f86b8; }
+.gem-t6 { --gc: #7a4fd6; }
+.gem-t5 .gem-svg { filter: drop-shadow(0 0 1.4px #7fd0ff); animation: gem-shine 2.6s ease-in-out infinite; }
+.gem-t4 .gem-svg { filter: drop-shadow(0 0 1.2px rgba(255, 196, 40, .9)); }
+.gem-t6 .gem-svg { filter: drop-shadow(0 0 1.3px rgba(190, 120, 255, .8)) hue-rotate(0deg); animation: gem-hue 5s linear infinite; }
+.gem-t6 b { background: linear-gradient(90deg, #f2686c, #f8a24e, #5bb5e9, #b880e2); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; }
+.gem-sp { transform-box: fill-box; transform-origin: center; animation: gem-twinkle 2.4s ease-in-out infinite; }
+.gem-sm .spx1, .gem-md .spx3 { display: none; }
+@keyframes gem-twinkle { 0%, 100% { opacity: .15; transform: scale(.45) rotate(0); } 50% { opacity: 1; transform: scale(1) rotate(25deg); } }
+@keyframes gem-shine { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+@keyframes gem-hue { from { filter: drop-shadow(0 0 1.3px rgba(190, 120, 255, .8)) hue-rotate(0deg); } to { filter: drop-shadow(0 0 1.3px rgba(190, 120, 255, .8)) hue-rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .gem-svg, .gem-sp { animation: none !important; }
+  .gem-sp { opacity: .9; transform: none; }
+}
+
+/* 名字 + 寶石：名字太長就用刪節號，寶石一律完整顯示 */
+.post-who b, .person-name b, .suggest-who b { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; max-width: 100%; }
+.post-who b { flex-wrap: wrap; }
+.post-who b .nm { min-width: 0; overflow-wrap: anywhere; }
+.person-name b .nm, .suggest-who b .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest-who b { justify-content: center; }
+.profile-main h1 .gem-slot { margin-left: 8px; }
+
+/* 「我的」的連勝那一行、日曆的提醒 */
+.streak-line {
+  display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; padding: 9px 14px;
+  border: var(--lw) solid var(--line-soft); border-radius: var(--r); background: var(--paper); color: var(--ink-2); font-size: 15px;
+}
+.streak-line[hidden], .streak-nudge[hidden] { display: none; }
+.streak-line b { font-weight: 900; color: var(--orange-ink); }
+.streak-line-ico { display: inline-flex; flex: none; }
+.streak-line-ico .gem-svg { filter: drop-shadow(0 0 2px rgba(242, 153, 74, .5)); }
+.streak-idle .gem-svg { opacity: .45; filter: grayscale(.8); animation: none; }
+.streak-idle .gem-sp { display: none; }
+.streak-nudge {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: var(--r); background: var(--wash); color: var(--orange-ink); font-size: 14.5px; font-weight: 800; line-height: 1.45;
+}
+.streak-nudge .gem-svg { flex: none; }
+
+/* 提示、解鎖視窗裡的寶石 */
+.toast-lead { display: inline-flex; flex: none; margin: -4px 0; }
+.unlock-streak { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 2px 0 6px; font-size: 18px; color: var(--ink); }
+.unlock-streak .gem { gap: 0; }
+
+/* 外框選擇器的分組 */
+.fp-group { margin-top: 14px; }
+.fp-group-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 14px; font-weight: 900; color: var(--ink-2); }
+.fp-group-title .gem-svg { filter: none; }

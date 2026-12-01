@@ -1,9 +1,12 @@
-// 頭像外框：20 款內嵌 SVG（不用圖片檔，任何尺寸都清楚）。
+// 頭像外框：27 款內嵌 SVG（不用圖片檔，任何尺寸都清楚）。
 //
 // 每款外框畫在 100×100 的畫布上，圓心 (50, 50)；頭像照片縮在中間（半徑 37），外框畫在外圈（半徑約 35–50）。
 // 畫面風格：圓圓的色塊、有點歪歪的手繪感（刻意不對稱）、扁平，沒有漸層、沒有 id（同一頁可以放很多個）。
 //
 // ⚠ id、價格與解鎖條件要和 supabase/schema.sql 的 frame_catalog 與 claim_frame_achievements 一致。
+// 另外 7 款「寶石連勝」外框（連續畫畫 1／5／10／20／30／50／100 天，看最佳連勝）放在最後面，門檻在 gems.js 的 GEM_TIERS。
+
+import { brilliantInner, sparklePath, GEM_TIERS } from './gems.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const n1 = (n) => Math.round(n * 10) / 10;
@@ -119,7 +122,7 @@ function rng(seed) {
   };
 }
 
-// ── 20 款 ────────────────────────────────────────
+// ── 27 款 ────────────────────────────────────────
 
 /** 單色外框共用：歪歪的色塊 + 一小段淺色高光 */
 function solid(color, light, outer, hole, hl) {
@@ -392,8 +395,96 @@ const FRAMES_DEF = [
   },
 ];
 
+
+// ═══ 寶石連勝（7）：外框是歪歪的色塊，上面鑲著刻面寶石與閃光；越高階越華麗 ═══
+
+/** 一顆鑲在外框上的小寶石（中心 (x, y)，邊長 size，轉 rot 度） */
+function gemAt(tier, x, y, size, rot = 0) {
+  return `<g transform="translate(${n1(x)} ${n1(y)}) rotate(${rot}) scale(${n1(size / 24)}) translate(-12 -12)">${brilliantInner(tier)}</g>`;
+}
+/** 外框上的閃光（白色、帶一圈階層色） */
+const glint = (r, deg, size, color, delay = 0) => { const [x, y] = pt(r, deg); return sparklePath(x, y, size, '#fff', `stroke="${color}" stroke-width=".9" stroke-linejoin="round" style="animation-delay:${delay}s"`); };
+
+/** 寶石外框：色塊圈 + 一小段高光 + 寶石 [角度, 半徑, 大小] + 閃光 [角度, 半徑, 大小] */
+function gemFrame(tier, { color, light, edge = '', blob, hole, hl, gems, glints }) {
+  const sw = edge ? `stroke="${edge}" stroke-width=".9" stroke-linejoin="round"` : '';
+  let s = ring(color, blob, hole, sw) + arc(wob(hl.r, [[0.8, 2, 0.4]]), hl.a0, hl.a1, 2.2, light);
+  s += arc(wob(hl.r, [[0.8, 3, 1]]), hl.a1 + 150, hl.a1 + 195, 1.8, light, { extra: 'stroke-opacity=".7"' });
+  gems.forEach(([a, r, size], i) => { const [x, y] = pt(r, a); s += gemAt(tier, x, y, size, ((i * 37) % 17) - 8); });
+  glints.forEach(([a, r, size], i) => { s += glint(r, a, size, GEM_TIERS[tier].pal.c, i * 0.55); });
+  return s;
+}
+
+const GEM_FRAMES_DEF = [
+  {
+    id: 'gem_ruby', name: '紅寶石外框', cond: '連續畫畫 1 天', short: '連續畫畫 1 天',
+    draw: () => gemFrame(0, {
+      color: '#F4768B', light: '#FFBAC4', blob: wob(44.4, [[1.7, 2, 0.8], [1.1, 3, 2.4], [0.7, 5, 1]]), hole: { r: 35.4, ox: 0.6, oy: 0.5 }, hl: { r: 41.2, a0: 20, a1: 85 },
+      gems: [[-90, 43.4, 14], [32, 43.6, 9.4], [205, 43.4, 9]], glints: [[-52, 46.6, 4.4], [160, 46, 3.2]],
+    }),
+  },
+  {
+    id: 'gem_amethyst', name: '紫水晶外框', cond: '連續畫畫 5 天', short: '連續畫畫 5 天',
+    draw: () => gemFrame(1, {
+      color: '#B58DF2', light: '#E0CBFF', blob: wob(44.6, [[1.8, 2, 2.2], [1.2, 3, 0.4], [0.7, 5, 2]]), hole: { r: 35.3, ox: -0.7, oy: 0.6 }, hl: { r: 41.2, a0: 195, a1: 262 },
+      gems: [[-100, 43.4, 14], [-24, 43.6, 9.4], [58, 43.6, 11.4], [150, 43.6, 9.4], [222, 43.6, 9]], glints: [[-62, 47, 4.6], [100, 47, 3.4], [-148, 47, 3]],
+    }),
+  },
+  {
+    id: 'gem_sapphire', name: '藍寶石外框', cond: '連續畫畫 10 天', short: '連續畫畫 10 天',
+    draw: () => gemFrame(2, {
+      color: '#5C9DF4', light: '#B1D3FF', blob: wob(44.8, [[1.6, 2, 1.1], [1.2, 3, 3.9], [0.8, 5, 1.6]]), hole: { r: 35.3, ox: 0.5, oy: -0.5 }, hl: { r: 41.2, a0: 215, a1: 285 },
+      gems: [[-90, 43.6, 15], [-30, 43.8, 9.6], [28, 43.8, 11], [100, 43.8, 9.6], [165, 43.8, 11], [232, 43.8, 9]],
+      glints: [[-60, 47.4, 4.8], [60, 47.4, 3.4], [130, 47.4, 3.6], [-125, 47.4, 3.2]],
+    }),
+  },
+  {
+    id: 'gem_emerald', name: '祖母綠外框', cond: '連續畫畫 20 天', short: '連續畫畫 20 天',
+    draw: () => gemFrame(3, {
+      color: '#40C380', light: '#A6EDC6', blob: wob(45, [[1.7, 2, 3.2], [1.1, 3, 0.9], [0.9, 4, 2.7]]), hole: { r: 35.3, ox: 0.6, oy: 0.8 }, hl: { r: 41.4, a0: 168, a1: 238 },
+      gems: [[-90, 43.8, 15.4], [-42, 44, 9.4], [-6, 44, 11], [40, 44, 9.4], [96, 44, 11.4], [150, 44, 9.4], [200, 44, 11], [248, 44, 9]],
+      glints: [[-66, 47.6, 4.8], [18, 47.6, 3.8], [122, 47.6, 3.6], [224, 47.6, 3.4], [-118, 47.6, 3]],
+    }),
+  },
+  {
+    id: 'gem_gold', name: '黃金外框', cond: '連續畫畫 30 天', short: '連續畫畫 30 天',
+    draw: () => gemFrame(4, {
+      color: '#F4CD55', light: '#FFF6BE', edge: '#C99A1E', blob: wob(45.4, [[1.6, 2, 0.6], [1.1, 3, 2.9], [0.8, 5, 1]]), hole: { r: 35.3, ox: -0.5, oy: 0.5 }, hl: { r: 41.4, a0: 190, a1: 262 },
+      gems: [[-90, 44, 16], [-48, 44.4, 9.6], [-8, 44.4, 11.6], [34, 44.4, 9.6], [78, 44.4, 11], [122, 44.4, 9.6], [166, 44.4, 11.6], [208, 44.4, 9.6], [250, 44.4, 9]],
+      glints: [[-68, 48, 5], [14, 48, 4], [100, 48, 3.8], [188, 48, 3.8], [-130, 48, 3.4], [56, 48, 3]],
+    }),
+  },
+  {
+    id: 'gem_diamond', name: '鑽石外框', cond: '連續畫畫 50 天', short: '連續畫畫 50 天',
+    draw: () => {
+      let s = gemFrame(5, {
+        color: '#E3F5FF', light: '#FFFFFF', edge: '#8FCBEE', blob: wob(45.6, [[1.5, 2, 1.9], [1.1, 3, 0.2], [0.7, 5, 2.4]]), hole: { r: 35.3, ox: 0.5, oy: 0.4 }, hl: { r: 41.2, a0: 195, a1: 270 },
+        gems: [[-90, 44.2, 17], [-54, 44.6, 10], [-18, 44.6, 12], [18, 44.6, 10], [54, 44.6, 12], [90, 44.6, 10], [126, 44.6, 12], [162, 44.6, 10], [198, 44.6, 12], [234, 44.6, 10]],
+        glints: [[-72, 48.4, 5.4], [0, 48.4, 4.2], [72, 48.4, 4.4], [144, 48.4, 4.2], [216, 48.4, 4.6], [-110, 48.4, 3.4]],
+      });
+      // 冰晶的反光
+      s += arc(41.6, 300, 330, 2, '#FFFFFF') + arc(41.4, 120, 150, 2, '#FFFFFF', { extra: 'stroke-opacity=".9"' });
+      return s;
+    },
+  },
+  {
+    id: 'gem_rainbow', name: '彩虹寶石外框', cond: '連續畫畫 100 天', short: '連續畫畫 100 天',
+    draw: () => {
+      const cols = ['#F2686C', '#F8A24E', '#F7D457', '#7CCB7B', '#5BB5E9', '#7D86EA', '#B880E2'];
+      const rr = wob(41.8, [[1.2, 2, 0.4], [0.9, 3, 2.2]]);
+      let s = cols.map((c, i) => arc(rr, -100 + i * 51.4 + 3, -100 + (i + 1) * 51.4 + 4, 11.6 - (i % 3) * 0.6, c)).join('');
+      s += arc(rr, -70, -20, 2, '#FFFFFF', { extra: 'stroke-opacity=".6"' }) + arc(rr, 110, 150, 2, '#FFFFFF', { extra: 'stroke-opacity=".5"' });
+      const gems = [[-90, 44.6, 17.4], [-52, 45, 10], [-14, 45, 12.4], [24, 45, 10], [62, 45, 12], [100, 45, 10], [138, 45, 12.4], [176, 45, 10], [214, 45, 12], [252, 45, 10]];
+      gems.forEach(([a, r, size], i) => { const [x, y] = pt(r, a); s += gemAt(6, x, y, size, ((i * 37) % 17) - 8); });
+      const sp = [[-70, 49, 5.6], [-32, 49, 3.8], [6, 49, 4.4], [44, 49, 3.6], [82, 49, 4.4], [120, 49, 3.8], [158, 49, 4.4], [196, 49, 3.6], [234, 49, 4.4]];
+      sp.forEach(([a, r, size], i) => { s += glint(r, a, size, ['#F2686C', '#5BB5E9', '#B880E2'][i % 3], i * 0.4); });
+      return s;
+    },
+  },
+].map((f) => ({ group: 'achievement', set: 'gem', ...f }));
+
 /** 每款外框：{ id, name, group('achievement'|'shop'), price, cond, short, draw } */
-export const FRAMES = FRAMES_DEF.map((f) => ({ price: 0, cond: '', short: '', ...f }));
+export const FRAMES = [...FRAMES_DEF, ...GEM_FRAMES_DEF].map((f) => ({ price: 0, cond: '', short: '', ...f }));
 const BY_ID = new Map(FRAMES.map((f) => [f.id, f]));
 
 export const getFrame = (id) => BY_ID.get(id) || null;

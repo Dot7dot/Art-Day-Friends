@@ -17,6 +17,26 @@ export function addDays(key, n) {
   return dayKey(d);
 }
 
+/**
+ * 連勝：days = 有上傳圖片的日期（YYYY-MM-DD 的集合或陣列），today = 今天。
+ * streak = 目前連勝（最近一次上傳在今天或昨天才算還活著，否則 0）、best = 最佳連勝、lastDay = 最近一次上傳的日期。
+ * （和 supabase/schema.sql 的 upload_streak_stats 同一套規則。）
+ */
+export function streakStats(days, today) {
+  const sorted = [...new Set(days)].sort();
+  let best = 0;
+  let run = 0;
+  let prev = null;
+  for (const d of sorted) {
+    run = prev && addDays(prev, 1) === d ? run + 1 : 1;
+    if (run > best) best = run;
+    prev = d;
+  }
+  const lastDay = prev;
+  const alive = lastDay !== null && lastDay >= addDays(today, -1);
+  return { streak: alive ? run : 0, best, lastDay };
+}
+
 /** 每張畫在雲端分享的時間：從上傳那一刻起 24 小時（不看日期） */
 export const SHARE_MS = 24 * 60 * 60 * 1000;
 
