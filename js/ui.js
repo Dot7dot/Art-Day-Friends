@@ -26,12 +26,18 @@ export function debounce(fn, ms) {
 
 // ── 提示 ─────────────────────────────────────────
 
-/** action = { label, onClick }：提示裡多一個可以點的連結（顯示久一點）；duration 可自訂毫秒數 */
-export function toast(message, kind = '', { action, duration } = {}) {
+/** action = { label, onClick }：提示裡多一個可以點的連結（顯示久一點）；duration 可自訂毫秒數；lead = 文字前面的小圖（內建的 SVG 字串，不是使用者的輸入） */
+export function toast(message, kind = '', { action, duration, lead } = {}) {
   const root = document.getElementById('toast-root');
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.setAttribute('role', 'status');
+  if (lead) {
+    const l = document.createElement('span');
+    l.className = 'toast-lead';
+    l.innerHTML = lead;
+    el.append(l);
+  }
   const text = document.createElement('span');
   text.textContent = message;
   el.append(text);

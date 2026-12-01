@@ -6,6 +6,7 @@ import { dayKey } from './dates.js';
 import { esc, toast, openModal, confirmDialog, avatar, setBusy } from './ui.js';
 import { FRAMES, getFrame } from './frames.js';
 import { showUpdateNotice } from './changelog.js';
+import { GEM_TIERS, gemSvg } from './gems.js';
 
 let S = null;          // app 的 state（state.me、state.backend…）
 let rerender = () => {};
@@ -110,6 +111,7 @@ function confettiHtml() {
 function showUnlock(id) {
   const f = getFrame(id);
   if (!f || !S.me) return Promise.resolve();
+  const gem = GEM_TIERS.findIndex((t) => t.frame === id); // 寶石連勝外框：慶祝裡多一顆新寶石
   return new Promise((resolve) => {
     const m = openModal({
       title: '解鎖新外框',
@@ -117,6 +119,7 @@ function showUnlock(id) {
       onClose: resolve,
       content: `<div class="unlock">
         <div class="unlock-stage">${confettiHtml()}<span class="unlock-avatar">${avatar({ ...S.me, frame: id }, 120)}</span></div>
+        ${gem >= 0 ? `<p class="unlock-streak"><span class="gem gem-t${gem}">${gemSvg(gem, 28)}</span><b>連勝 ${GEM_TIERS[gem].min} 天！${esc(GEM_TIERS[gem].name)}</b></p>` : ''}
         <p class="unlock-text">解鎖新外框：<b>${esc(f.name)}</b>！要現在換上嗎？</p>
         <div class="modal-foot">
           <button class="btn" data-close>之後再說</button>
@@ -179,6 +182,13 @@ export async function startupExtras() {
 
 export const framesOn = () => S?.framesOk !== false && !!S?.me && 'frame' in S.me;
 
+/** 外框選擇器的分組：成就、寶石連勝、愛心商店 */
+const FRAME_GROUPS = [
+  { title: '成就外框', match: (f) => f.group === 'achievement' && f.set !== 'gem' },
+  { title: '寶石連勝', gem: true, match: (f) => f.set === 'gem' },
+  { title: '愛心外框', match: (f) => f.group === 'shop' },
+];
+
 export async function openFramePicker() {
   const m = openModal({
     title: '更換外框',
@@ -223,8 +233,10 @@ export async function openFramePicker() {
         </div>
       </div>
       <div class="fp-actions">${actions || '<span class="muted small">點選外框預覽，喜歡再購買或使用</span>'}</div>
-      <ul class="fp-grid" role="list">
-        ${FRAMES.map((x) => {
+      ${FRAME_GROUPS.map((g) => `<section class="fp-group" aria-label="${esc(g.title)}">
+        <h4 class="fp-group-title">${g.gem ? gemSvg(1, 16) : ''}<span>${esc(g.title)}</span></h4>
+        <ul class="fp-grid" role="list">
+        ${FRAMES.filter(g.match).map((x) => {
     const s = stateOf(x);
     return `<li><button type="button" class="fp-tile ${s}${x.id === pick ? ' sel' : ''}" data-pick="${x.id}" aria-pressed="${x.id === pick}" aria-label="預覽 ${esc(x.name)}：${s === 'eq' ? '使用中' : s === 'own' ? '已擁有' : `未解鎖，${esc(lockText(x))}`}">
           ${avatar({ ...S.me, frame: x.id }, 60)}
@@ -232,7 +244,7 @@ export async function openFramePicker() {
           <span class="fp-tile-sub">${s === 'eq' ? '使用中' : s === 'own' ? '已擁有' : `${icon('lock', 12)}<span>${esc(lockText(x))}</span>`}</span>
         </button></li>`;
   }).join('')}
-      </ul>`;
+        </ul></section>`).join('')}`;
   }
   paint();
 

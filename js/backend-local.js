@@ -3,11 +3,12 @@
 // 規則與真正的雲端版一致：每張畫從上傳起分享 24 小時，時間到就從「雲端」移除。
 
 import { openDB, promisify, run } from './idb.js';
-import { dayKey, parseDay, SHARE_MS } from './dates.js';
+import { dayKey, parseDay, addDays, streakStats, SHARE_MS } from './dates.js';
 import { demoArt } from './demo-art.js';
 import { dataURLToBlob } from './imaging.js';
 import { recoverySecret, MAX_FAILED_ATTEMPTS } from './recovery.js';
 import { FRAMES, getFrame } from './frames.js';
+import { GEM_TIERS } from './gems.js';
 
 const K_USERS = 'artday.demo.users';
 const K_SESSION = 'artday.demo.session';
@@ -26,35 +27,35 @@ const K_POKE_DAY = 'artday.demo.pokeDay'; // { 使用者id: 示範好友最近�
 
 const DEMO_ARTISTS = [
   {
-    id: 'demo-momo', username: 'momo_draws', displayName: '桃桃', frame: 'peach', themes: [1, 2],
+    id: 'demo-momo', username: 'momo_draws', displayName: '桃桃', frame: 'peach', themes: [1, 2], streak: 12, // 藍寶石
     notes: ['今天用了新買的橘色代針筆，線條好順。', '下午的光很好，畫了窗邊的植物。', '只畫了十分鐘，但很開心。', '試著不打草稿直接畫！'],
     posts: () => true,
     texts: ['今天的小發現：把水彩紙先噴濕，顏色會自己慢慢散開，好療癒。', '想畫畫的時候，先泡杯茶，畫面就會慢慢出現。'],
     postsText: () => true,
   },
   {
-    id: 'demo-ashu', username: 'ashu_sketch', displayName: '阿樹', frame: 'waves', themes: [0, 3],
+    id: 'demo-ashu', username: 'ashu_sketch', displayName: '阿樹', frame: 'waves', themes: [0, 3], streak: 7, // 紫水晶
     notes: ['通勤時的速寫。', '今天的主題：圓形。', '畫畫是今天最安靜的時刻。', '顏色亂配也很可愛。'],
     posts: () => true,
     texts: ['今天沒有畫，只想跟大家說：慢慢來，比較快。', '找到一支超好用的筆，晚點拍給你們看！'],
     postsText: (day) => Number(day.slice(-2)) % 2 === 1,
   },
   {
-    id: 'demo-lin', username: 'lin_doodle', displayName: '小林', themes: [3, 2],
+    id: 'demo-lin', username: 'lin_doodle', displayName: '小林', themes: [3, 2], streak: 3, streakEnds: 1, // 紅寶石（昨天為止：還撐著）
     notes: ['補畫昨天想到的點子。', '今天畫得很慢，但很喜歡。'],
     posts: (day) => Number(day.slice(-2)) % 2 === 0,
     texts: ['今天畫得很慢，但很喜歡。'],
     postsText: () => false,
   },
   {
-    id: 'demo-nana', username: 'nana_paint', displayName: '娜娜', frame: 'purple', themes: [2, 1],
+    id: 'demo-nana', username: 'nana_paint', displayName: '娜娜', frame: 'purple', themes: [2, 1], streak: 25, // 祖母綠
     notes: ['今天試了水彩暈染。', '用咖啡漬當底色，意外好看。', '小小的一張，慢慢畫。'],
     posts: () => true, // 每天都畫、也不會自動成為好友：用來示範「推薦貼文」
     texts: ['咖啡漬的顏色真的很溫柔，推薦給想試試看的人。'],
     postsText: (day) => Number(day.slice(-2)) % 2 === 0,
   },
   {
-    id: 'demo-kai', username: 'kai_ink', displayName: '阿凱', themes: [0, 1],
+    id: 'demo-kai', username: 'kai_ink', displayName: '阿凱', themes: [0, 1], streak: 55, // 鑽石
     notes: ['黑色墨水加一點橘色。', '午休十分鐘塗鴉。'],
     posts: () => true,
     texts: ['午休塗鴉十分鐘，下午的精神都回來了。'],
@@ -201,6 +202,17 @@ export async function createLocalBackend() {
     const spent = spentOf(uid);
     return { received, spent, available: received - spent };
   };
+  // 連勝：和雲端同一套規則（streakStats）。示範畫家用固定的連勝天數產生他們的上傳日期
+  const uploadDays = (uid) => {
+    const art = DEMO_ARTISTS.find((a) => a.id === uid);
+    if (art) {
+      if (!art.streak) return [];
+      const end = addDays(dayKey(), -(art.streakEnds || 0));
+      return Array.from({ length: art.streak }, (_, i) => addDays(end, -i));
+    }
+    return activity().filter((a) => a.user === uid && a.kind === 'upload').map((a) => a.day);
+  };
+  const streakOfUser = (uid) => streakStats(uploadDays(uid), dayKey());
   const streak7 = (uid, kind) => {
     const days = [...new Set(activity().filter((a) => a.user === uid && a.kind === kind).map((a) => a.day))].sort();
     let run = 0;
@@ -878,6 +890,21 @@ export async function createLocalBackend() {
       return 'ok';
     },
 
+    // ── 連勝寶石 ──
+
+    async userStreaks(ids) {
+      const out = new Map();
+      for (const id of new Set(ids)) {
+        const n = streakOfUser(id).streak;
+        if (n > 0) out.set(id, n);
+      }
+      return out;
+    },
+
+    async myStreak() {
+      return streakOfUser(me.id);
+    },
+
     async claimFrameAchievements(localDay) {
       const t = dayKey(); // 示範沒有「伺服器日期」：以這台裝置今天為準，前後一天內才記
       if (localDay && Math.abs(Date.parse(localDay) - Date.parse(t)) <= 864e5) addActivity(me.id, 'visit', localDay);
@@ -894,6 +921,8 @@ export async function createLocalBackend() {
         flowers: streak7(me.id, 'upload'),
         grass: streak7(me.id, 'comment_other'),
       };
+      const bestStreak = streakOfUser(me.id).best;
+      for (const t of GEM_TIERS) ok[t.frame] = bestStreak >= t.min; // 寶石連勝外框：看最佳連勝，斷掉也不會失去
       const have = new Set(unlocks().filter((x) => x.user === me.id).map((x) => x.frame));
       const fresh = FRAMES.filter((f) => f.group === 'achievement' && ok[f.id] && !have.has(f.id)).map((f) => f.id);
       if (fresh.length) write(K_FRAME_UNLOCKS, [...unlocks(), ...fresh.map((frame) => ({ user: me.id, frame, source: 'achievement', at: nowIso() }))]);

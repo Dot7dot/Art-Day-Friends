@@ -759,6 +759,25 @@ export async function createSupabaseBackend(url, anonKey) {
       return (data || []).map((x) => (typeof x === 'string' ? x : Object.values(x)[0]));
     },
 
+    // ── 連勝寶石（連續上傳圖片的天數；資料庫還沒更新時丟出 code 'FEATURE_UNSUPPORTED'）──
+
+    /** 這些人現在的連勝（Map：使用者 id → 天數；沒有連勝的不在裡面）；一次最多 200 人 */
+    async userStreaks(ids) {
+      const list = [...new Set(ids)].slice(0, 200);
+      if (!list.length) return new Map();
+      const { data, error } = await sb.rpc('user_streaks', { p_ids: list });
+      if (error) throw isMissingSchema(error) ? FEATURE_UNSUPPORTED('連勝寶石') : friendly(error);
+      return new Map((data || []).map((r) => [r.user_id, Number(r.streak) || 0]));
+    },
+
+    /** 我自己的連勝：{ streak, best, lastDay（最近一次上傳的日期或 null） } */
+    async myStreak() {
+      const { data, error } = await sb.rpc('my_streak');
+      if (error) throw isMissingSchema(error) ? FEATURE_UNSUPPORTED('連勝寶石') : friendly(error);
+      const r = Array.isArray(data) ? data[0] : data;
+      return { streak: Number(r?.streak) || 0, best: Number(r?.best) || 0, lastDay: r?.last_day || null };
+    },
+
     /** 把自己已過期（超過 24 小時）的雲端副本刪掉，並順手清掉所有人已過期的資料；沒到期的不動 */
     async purgeMyPast() {
       const now = new Date().toISOString();
