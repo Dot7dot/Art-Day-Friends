@@ -7,6 +7,14 @@
   <meta name="description" content="每天隨手畫一張，只給朋友看 24 小時。加好友就能看到彼此 24 小時內的畫，所有作品都留在你的裝置，變成一本藝術小日曆。">
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light">
+  <script>
+    // 先套用上次選的主題（在畫面畫出來之前），避免閃一下錯的顏色
+    try { if (localStorage.getItem('artday.theme') === 'chroma') {
+      document.documentElement.setAttribute('data-theme', 'chroma');
+      document.querySelector('meta[name="theme-color"]').setAttribute('content', '#141416');
+      document.querySelector('meta[name="color-scheme"]').setAttribute('content', 'dark');
+    } } catch (e) { /* 讀不到就用經典 */ }
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Art Day">
@@ -19,6 +27,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@500;700;800;900&display=swap">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/theme.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
