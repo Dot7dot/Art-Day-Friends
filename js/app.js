@@ -14,6 +14,7 @@ import { ANIMALS, checkRecoveryInput, SCHOOL_MAX, MSG as RECOVERY_MSG } from './
 import { openDrawingModal, threadsHtml, toggleThread } from './drawing-modal.js';
 import { initStreaks, gemSlot, gemSvg, gemTier, refreshMine as refreshMyStreak, myStreak, streakLineHtml, resetStreaks } from './streak.js';
 import { initExtras, startupExtras, claimFrames, heartBtn, heartsOn, loadLiked, toggleHeart, paintHearts, loadMyHearts, heartsLineHtml, framesOn, openFramePicker } from './extras.js';
+import { initTheme, themeButtonHtml } from './theme.js';
 import { openChangelog, markUpdateSeen } from './changelog.js';
 import { cameraMode, openCameraModal } from './camera.js';
 import { isIOS, isAndroid, isMobileDevice, isStandalone, albumName, toFile, saveToAlbum, savedMessage, canShareFiles, downloadFiles, getAutoSave, setAutoSave, requestPersistOnce } from './album.js';
@@ -57,6 +58,7 @@ function registerServiceWorker() {
   if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg, { once: true });
 }
 registerServiceWorker();
+initTheme();
 
 initExtras(state, () => render());
 const isDemo = () => state.backend?.mode === 'local';
@@ -337,6 +339,7 @@ function renderShell(active) {
           ${navItem('calendar', '日曆', 'calendar', active)}
           ${navItem('me', '我的', 'user', active)}
         </nav>
+        ${themeButtonHtml()}
       </div>
     </header>
     ${isDemo() ? `<div class="demo-bar"><div class="demo-inner">
@@ -410,6 +413,7 @@ function renderAuth() {
 
   app.innerHTML = `
     <div class="auth">
+      <div class="auth-top">${themeButtonHtml()}</div>
       <div class="auth-card">
         <div class="auth-brand">${brandMark(46)}<div><h1>Art Day</h1><p>藝術小日曆</p></div></div>
         <p class="auth-lead">每天隨手畫一張，<br>只給朋友看 24 小時。</p>

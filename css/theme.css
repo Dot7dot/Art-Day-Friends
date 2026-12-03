@@ -1,0 +1,420 @@
+/* ═══════════════════════════════════════════════════════════════
+   Art Day · 主題
+   1. 「更換主題」按鈕（兩種主題都看得到，永遠是 Chroma 風格）
+   2. Chroma 主題：深色底 + 模糊的紫／綠／珊瑚紅光暈 + 細顆粒
+      靈感：Chroma Gradients（近黑底、柔軟漸層光、珊瑚紅色塊標籤、白色粗體字）
+   用法：<html data-theme="chroma">；沒有屬性 = 經典（style.css）
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  --canvas: #ffffff;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.1 -.25'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+html { background-color: var(--canvas); }
+
+@property --chroma-a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+/* ── 1. 「更換主題」按鈕 ─────────────────────────────── */
+
+.theme-btn {
+  position: relative; isolation: isolate; flex: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 12px 0 9px; margin: 0;
+  border: 2px solid transparent; border-radius: 999px;
+  color: #fff; font-family: "Helvetica Neue", Arial, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  font-size: 12.5px; font-weight: 900; line-height: 1; letter-spacing: .03em; white-space: nowrap;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  background:
+    radial-gradient(circle at 14% -10%, rgba(123, 125, 255, .75), transparent 58%),
+    radial-gradient(circle at 96% 130%, rgba(232, 90, 72, .65), transparent 62%),
+    radial-gradient(circle at 60% 130%, rgba(95, 143, 47, .5), transparent 55%),
+    linear-gradient(#15151a, #15151a),
+    /* 轉動的漸層邊框（最底層，只露出 2px 邊） */
+    conic-gradient(from var(--chroma-a), #7b7dff, #7fb23a, #e85a48, #9aa2ff, #7b7dff);
+  background-origin: border-box;
+  background-clip: padding-box, padding-box, padding-box, padding-box, border-box;
+  animation: chroma-spin 5s linear infinite;
+  transition: transform .12s ease;
+}
+/* 顆粒質感 */
+.theme-btn::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: var(--grain) 0 0 / 120px 120px; opacity: .22; mix-blend-mode: overlay;
+}
+.theme-btn-ico { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .14); flex: none; }
+.theme-btn .ico { stroke-width: 2; filter: drop-shadow(0 0 4px rgba(154, 162, 255, .9)); }
+.theme-btn-text { text-shadow: 0 1px 8px rgba(91, 77, 255, .8); }
+.theme-btn:hover { transform: translateY(-1px); }
+.theme-btn:active { transform: scale(.95); }
+.theme-btn:focus-visible { outline: 2.5px solid #9aa2ff; outline-offset: 3px; }
+@keyframes chroma-spin { to { --chroma-a: 360deg; } }
+/* 光暈：用外圈的柔光表現，不用 filter */
+.theme-btn { box-shadow: 0 0 14px -2px rgba(123, 125, 255, .55), 0 4px 14px -4px rgba(232, 90, 72, .55); }
+
+.topbar-inner .theme-btn { margin-left: auto; }
+@media (min-width: 760px) {
+  .topbar-inner .nav { margin-left: auto; }
+  .topbar-inner .theme-btn { margin-left: 4px; }
+}
+@media (max-width: 345px) { .brand-sub { display: none; } .theme-btn { padding: 0 10px 0 7px; gap: 5px; } }
+
+.auth { position: relative; padding-top: 56px; }
+.auth-top { position: absolute; top: max(14px, env(safe-area-inset-top)); right: 16px; z-index: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-btn { animation: none; }
+}
+
+/* 換主題時短暫開啟的顏色漸變 */
+html.theme-anim, html.theme-anim *, html.theme-anim *::before, html.theme-anim *::after {
+  transition: background-color .3s ease, color .3s ease, border-color .3s ease, box-shadow .3s ease, opacity .3s ease !important;
+}
+html.theme-anim .theme-btn { transition: none !important; }
+html.theme-anim .theme-btn, html.theme-anim .theme-btn * { transition: none !important; }
+
+/* ── 2. Chroma 主題 ─────────────────────────────────── */
+
+/* 背景光暈與顆粒：固定在最底層；經典主題時完全隱藏 */
+html::before, html::after {
+  content: ""; position: fixed; pointer-events: none; opacity: 0; transition: opacity .35s ease;
+}
+html::before {
+  /* 光暈只落在畫面最上面和最下面（頂部列、底部導覽附近），中間留給文字，維持對比 */
+  z-index: -1; inset: -4% -8%;
+  background:
+    /* 上緣：酸綠弧線 + 藍紫光暈 + 第二道淡紫弧 */
+    radial-gradient(ellipse 36% 3.4% at 50% 3.6%, rgba(133, 186, 62, 1), rgba(95, 143, 47, .7) 40%, rgba(95, 143, 47, 0) 100%),
+    radial-gradient(ellipse 92% 9% at 50% 4.2%, rgba(91, 77, 255, 1), rgba(91, 77, 255, .6) 45%, rgba(91, 77, 255, 0) 100%),
+    radial-gradient(ellipse 34% 3% at 50% 13.5%, rgba(123, 125, 255, .6), rgba(123, 125, 255, 0) 100%),
+    /* 下緣：周邊紫藍、珊瑚紅、酸綠 */
+    radial-gradient(ellipse 62% 11% at 14% 103.5%, rgba(154, 162, 255, 1), rgba(123, 125, 255, .6) 45%, rgba(123, 125, 255, 0) 100%),
+    radial-gradient(ellipse 48% 10% at 52% 103.5%, rgba(240, 96, 78, 1), rgba(232, 90, 72, .55) 45%, rgba(232, 90, 72, 0) 100%),
+    radial-gradient(ellipse 60% 13% at 96% 98%, rgba(104, 156, 50, 1), rgba(95, 143, 47, .6) 45%, rgba(95, 143, 47, 0) 100%),
+    #141416;
+  animation: chroma-drift 38s ease-in-out infinite alternate;
+  will-change: transform;
+}
+html::after {
+  z-index: 9990; inset: 0;
+  background: var(--grain) 0 0 / 160px 160px;
+  mix-blend-mode: soft-light;
+}
+@keyframes chroma-drift {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to   { transform: translate3d(2%, 1.5%, 0) scale(1.06); }
+}
+:root[data-theme="chroma"]::before { opacity: 1; }
+:root[data-theme="chroma"]::after { opacity: .5; }
+@media (prefers-reduced-motion: reduce) {
+  html::before { animation: none; will-change: auto; }
+}
+
+:root[data-theme="chroma"] {
+  --canvas: #141416;
+  --solid: #1b1b20;
+  --bg: rgba(26, 26, 31, .76);
+  --paper: rgba(36, 36, 44, .66);
+  --wash: rgba(255, 255, 255, .09);
+  --line: rgba(255, 255, 255, .17);
+  --line-soft: rgba(255, 255, 255, .10);
+  --orange: #e85a48;
+  --orange-ink: #b3b8ff;
+  --ink: #f6f6f8;
+  --ink-2: #d9d9e0;
+  --muted: #b4b4c0;
+  --danger: #ff7366;
+  --danger-wash: rgba(255, 90, 80, .15);
+  --ok: #93d668;
+  --ok-wash: rgba(127, 178, 58, .18);
+  --coral: #e85a48;
+  --coral-solid: #bd3626;
+  --violet: #5b4dff;
+  --peri: #9aa2ff;
+  --r-lg: 24px;
+  --font: "Helvetica Neue", Arial, "Nunito", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Heiti TC", system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+
+:root[data-theme="chroma"] body { background: transparent; }
+:root[data-theme="chroma"] ::selection { background: rgba(123, 125, 255, .55); color: #fff; }
+:root[data-theme="chroma"] :focus-visible { outline-color: var(--peri); }
+:root[data-theme="chroma"] h1, :root[data-theme="chroma"] h2, :root[data-theme="chroma"] h3 { letter-spacing: 0; }
+:root[data-theme="chroma"] code { background: rgba(255, 255, 255, .1); color: #fff; }
+
+/* ── 按鈕 ── */
+:root[data-theme="chroma"] .btn {
+  background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .28); color: #fff;
+}
+:root[data-theme="chroma"] .btn:hover { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .42); }
+:root[data-theme="chroma"] .btn-primary {
+  background: var(--coral-solid); border-color: var(--coral-solid); color: #fff; font-weight: 900;
+  border-radius: 6px; letter-spacing: .02em;
+  box-shadow: 0 6px 20px -6px rgba(232, 90, 72, .65);
+}
+:root[data-theme="chroma"] .btn-primary:hover { background: #dc4833; border-color: #dc4833; }
+:root[data-theme="chroma"] .btn-danger { background: #b5322a; border-color: #b5322a; color: #fff; }
+:root[data-theme="chroma"] .btn-danger:hover { background: #c63a31; }
+:root[data-theme="chroma"] .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+:root[data-theme="chroma"] .btn-ghost:hover { background: rgba(255, 255, 255, .09); }
+:root[data-theme="chroma"] .btn-small { border-radius: 999px; }
+:root[data-theme="chroma"] .btn-primary.btn-small { border-radius: 6px; }
+:root[data-theme="chroma"] .icon-btn { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .2); color: #fff; }
+:root[data-theme="chroma"] .icon-btn:hover { background: rgba(255, 255, 255, .13); border-color: rgba(255, 255, 255, .34); }
+:root[data-theme="chroma"] .icon-btn:disabled { background: transparent; }
+:root[data-theme="chroma"] .link-btn { text-decoration-color: rgba(154, 162, 255, .55); }
+:root[data-theme="chroma"] .spinner,
+:root[data-theme="chroma"] .post-img:not(.loaded)::after { border-color: rgba(255, 255, 255, .16); border-top-color: var(--peri); }
+:root[data-theme="chroma"] .count-pill, :root[data-theme="chroma"] .reco-tag { background: var(--coral-solid); color: #fff; }
+:root[data-theme="chroma"] .tag, :root[data-theme="chroma"] .me-tag, :root[data-theme="chroma"] .text-kind { background: rgba(123, 125, 255, .18); border-color: transparent; color: #c9ccff; }
+:root[data-theme="chroma"] .chip { background: rgba(123, 125, 255, .14); border-color: rgba(154, 162, 255, .35); color: #c9ccff; }
+:root[data-theme="chroma"] .chip-quiet { background: rgba(255, 255, 255, .06); border-color: var(--line-soft); color: var(--ink-2); }
+
+/* ── 表單 ── */
+:root[data-theme="chroma"] .field > input, :root[data-theme="chroma"] .field > select,
+:root[data-theme="chroma"] .stack input:not([type="file"]), :root[data-theme="chroma"] .input-adorn,
+:root[data-theme="chroma"] .comment-form input, :root[data-theme="chroma"] .wish-form textarea,
+:root[data-theme="chroma"] .cheer-edit-form textarea, :root[data-theme="chroma"] .compose-form textarea {
+  background-color: rgba(8, 8, 11, .55); border-color: rgba(255, 255, 255, .2); color: #fff;
+}
+:root[data-theme="chroma"] .field > select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b3b8ff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+:root[data-theme="chroma"] .field > input:focus, :root[data-theme="chroma"] .field > select:focus,
+:root[data-theme="chroma"] .stack input:focus, :root[data-theme="chroma"] .input-adorn:focus-within,
+:root[data-theme="chroma"] .comment-form input:focus, :root[data-theme="chroma"] .wish-form textarea:focus,
+:root[data-theme="chroma"] .cheer-edit-form textarea:focus, :root[data-theme="chroma"] .compose-form textarea:focus {
+  border-color: var(--peri); box-shadow: 0 0 0 4px rgba(123, 125, 255, .28);
+}
+:root[data-theme="chroma"] .input-adorn input { background: transparent; }
+:root[data-theme="chroma"] .input-adorn.grow { min-width: 0; }
+:root[data-theme="chroma"] .wish-form textarea:disabled { background: rgba(255, 255, 255, .05); }
+:root[data-theme="chroma"] input::placeholder, :root[data-theme="chroma"] textarea::placeholder,
+:root[data-theme="chroma"] textarea.lined::placeholder, :root[data-theme="chroma"] .compose-form textarea::placeholder { color: #9393a2; opacity: 1; }
+:root[data-theme="chroma"] .compose-form textarea { background-color: rgba(8, 8, 11, .5); }
+:root[data-theme="chroma"] .segmented { background: rgba(8, 8, 11, .5); border-color: rgba(255, 255, 255, .2); border-radius: 12px; }
+:root[data-theme="chroma"] .segmented > * { border-radius: 8px; }
+:root[data-theme="chroma"] .segmented > .on { background: var(--coral-solid); color: #fff; }
+:root[data-theme="chroma"] .switch { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .3); }
+:root[data-theme="chroma"] .switch::after { background: rgba(255, 255, 255, .7); }
+:root[data-theme="chroma"] .switch-row input:checked + .switch { background: var(--coral-solid); border-color: var(--coral); }
+:root[data-theme="chroma"] .switch-row input:checked + .switch::after { background: #fff; }
+:root[data-theme="chroma"] .progress { background: rgba(255, 255, 255, .1); }
+:root[data-theme="chroma"] .progress > i { background: linear-gradient(90deg, #7b7dff, #7fb23a, #e85a48); }
+
+/* ── 頂部列與導覽 ── */
+:root[data-theme="chroma"] .topbar {
+  background:
+    radial-gradient(ellipse 70% 150% at 50% -70%, rgba(91, 77, 255, .6), rgba(91, 77, 255, 0) 100%),
+    rgba(17, 17, 21, .94);
+  border-bottom: 1px solid transparent;
+  border-image: linear-gradient(90deg, #5b4dff, #7fb23a, #e85a48, #7b7dff) 1;
+}
+:root[data-theme="chroma"] .brand-name { color: #fff; font-weight: 900; }
+:root[data-theme="chroma"] .brand-mark path[stroke="#2A2622"] { stroke: #9aa2ff; }
+:root[data-theme="chroma"] .brand-sub {
+  background: rgba(0, 0, 0, .4); border-color: rgba(255, 255, 255, .16); color: #e4e5ff;
+  border-radius: 6px; letter-spacing: .06em;
+}
+:root[data-theme="chroma"] .nav {
+  background:
+    radial-gradient(ellipse 60% 140% at 50% 170%, rgba(232, 90, 72, .35), rgba(232, 90, 72, 0) 100%),
+    rgba(16, 16, 20, .88);
+  border-top: 1px solid transparent;
+  border-image: linear-gradient(90deg, #7b7dff, #e85a48, #7fb23a) 1;
+}
+:root[data-theme="chroma"] .nav-item.on { color: #fff; }
+:root[data-theme="chroma"] .nav-item.on .nav-ico { background: rgba(123, 125, 255, .3); box-shadow: inset 0 0 0 1px rgba(154, 162, 255, .55); }
+:root[data-theme="chroma"] .nav-badge { background: var(--coral-solid); color: #fff; border-color: #15151a; }
+@media (min-width: 760px) {
+  :root[data-theme="chroma"] .nav-item:hover { background: rgba(255, 255, 255, .07); }
+  :root[data-theme="chroma"] .nav-item.on { background: rgba(123, 125, 255, .22); border-color: rgba(154, 162, 255, .5); }
+}
+:root[data-theme="chroma"] .demo-bar { background: rgba(8, 8, 11, .82); border-bottom-color: rgba(255, 255, 255, .22); }
+:root[data-theme="chroma"] .demo-dot { background: var(--coral); box-shadow: 0 0 8px var(--coral); }
+
+/* ── 卡片與頁面 ── */
+:root[data-theme="chroma"] .auth > .rules { padding: 14px 16px; border-radius: var(--r); background: rgba(14, 14, 18, .86); border: 1px solid var(--line-soft); }
+:root[data-theme="chroma"] .rules li span:not(.rule-ico) { color: #c4c4d0; }
+:root[data-theme="chroma"] .card, :root[data-theme="chroma"] .post, :root[data-theme="chroma"] .note-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 10px 30px -14px rgba(0, 0, 0, .6);
+}
+:root[data-theme="chroma"] .post-text { background: rgba(32, 32, 40, .74); }
+:root[data-theme="chroma"] .page-head h1, :root[data-theme="chroma"] .profile-main h1 { overflow-wrap: anywhere; }
+:root[data-theme="chroma"] .section > h2, :root[data-theme="chroma"] .section-head h3, :root[data-theme="chroma"] .notif-title {
+  font-weight: 900; letter-spacing: .01em;
+}
+/* 珊瑚紅色塊標籤（像參考圖的 Chroma Gradients）：只用在少數標題 */
+:root[data-theme="chroma"] .notice-title,
+:root[data-theme="chroma"] .cl-latest .cl-ver,
+:root[data-theme="chroma"] .cal-title h1,
+:root[data-theme="chroma"] .profile-main h1 .nm-label {
+  display: inline-block; align-self: flex-start;
+  background: var(--coral-solid); color: #fff; padding: 3px 12px 4px; border-radius: 2px; letter-spacing: .02em;
+}
+:root[data-theme="chroma"] .cal-title h1 { font-size: 19px; }
+/* 小小的深色膠囊說明字（像 THE MAIN THEME.） */
+:root[data-theme="chroma"] .eyebrow {
+  display: inline-block; padding: 3px 10px; border-radius: 6px; background: rgba(0, 0, 0, .45);
+  color: #fff; letter-spacing: .08em; font-weight: 900; font-size: 12px;
+}
+:root[data-theme="chroma"] .auth-brand p {
+  display: inline-block; padding: 2px 9px; border-radius: 6px; background: rgba(0, 0, 0, .45);
+  color: #fff; letter-spacing: .12em;
+}
+:root[data-theme="chroma"] .auth-brand h1 { color: #fff; }
+:root[data-theme="chroma"] .auth { background: none; }
+:root[data-theme="chroma"] .auth-card { background: rgba(22, 22, 27, .93); border-color: rgba(255, 255, 255, .18); box-shadow: 0 20px 60px -20px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 255, 255, .07); }
+:root[data-theme="chroma"] .auth-lead { color: #fff; }
+:root[data-theme="chroma"] .rule-ico { background: rgba(255, 255, 255, .06); }
+:root[data-theme="chroma"] .day-pane, :root[data-theme="chroma"] .reco, :root[data-theme="chroma"] .idle,
+:root[data-theme="chroma"] .suggest-strip, :root[data-theme="chroma"] .wish-history { border-top-color: rgba(255, 255, 255, .22); }
+:root[data-theme="chroma"] .empty.compact, :root[data-theme="chroma"] .text-empty, :root[data-theme="chroma"] .add-tile { border-color: rgba(255, 255, 255, .24); }
+:root[data-theme="chroma"] .empty-art { background: rgba(123, 125, 255, .15); border-color: rgba(154, 162, 255, .4); }
+:root[data-theme="chroma"] .add-tile:hover { border-color: var(--peri); background: rgba(123, 125, 255, .12); }
+:root[data-theme="chroma"] .drop-hint { background: rgba(20, 20, 26, .94); border-color: var(--peri); }
+:root[data-theme="chroma"] .poke-card.unread { border-color: rgba(154, 162, 255, .7); box-shadow: 0 0 22px -8px rgba(123, 125, 255, .8); }
+:root[data-theme="chroma"] .notif-row.unread .person-name b::after, :root[data-theme="chroma"] .notif-item.unread .notif-text::after { background: var(--coral); box-shadow: 0 0 6px var(--coral); }
+:root[data-theme="chroma"] .opt-card-ico, :root[data-theme="chroma"] .add-choice-ico { background: rgba(123, 125, 255, .18); border-color: rgba(154, 162, 255, .35); color: #c9ccff; }
+:root[data-theme="chroma"] .add-choice { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .2); }
+:root[data-theme="chroma"] .add-choice:hover { background: rgba(255, 255, 255, .12); }
+:root[data-theme="chroma"] .stat { background: rgba(255, 255, 255, .05); }
+:root[data-theme="chroma"] .stat b { color: #fff; }
+
+/* 注意事項：深色漸層色塊 */
+:root[data-theme="chroma"] .notice {
+  background:
+    radial-gradient(ellipse 60% 90% at 100% 0%, rgba(91, 77, 255, .5), transparent 70%),
+    radial-gradient(ellipse 50% 80% at 0% 110%, rgba(232, 90, 72, .32), transparent 70%),
+    rgba(14, 14, 18, .88);
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+:root[data-theme="chroma"] .notice-title { margin-bottom: 8px; font-size: 15px; letter-spacing: .08em; }
+:root[data-theme="chroma"] .notice-link { text-decoration-color: var(--peri); }
+:root[data-theme="chroma"] .wish-pill { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .24); color: #d6d8ff; }
+:root[data-theme="chroma"] .wish-pill:hover { background: rgba(255, 255, 255, .14); }
+
+/* ── 圖片、徽章、愛心 ── */
+:root[data-theme="chroma"] .badge, :root[data-theme="chroma"] .cmt-badge {
+  background: rgba(14, 14, 18, .92); border-color: rgba(255, 255, 255, .2); color: #fff;
+}
+:root[data-theme="chroma"] .badge.ok { color: #a7e47c; }
+:root[data-theme="chroma"] .cmt-badge { color: #d6d8ff; }
+:root[data-theme="chroma"] .badge.warn { color: #ff8b7e; border-color: rgba(255, 115, 102, .5); }
+:root[data-theme="chroma"] .tile-del, :root[data-theme="chroma"] .tile-save {
+  background: rgba(14, 14, 18, .92); border-color: rgba(255, 255, 255, .22); color: #fff;
+}
+:root[data-theme="chroma"] .tile-save { color: #d6d8ff; }
+:root[data-theme="chroma"] .heart-btn { background: rgba(14, 14, 18, .92); border-color: rgba(255, 255, 255, .24); color: #d6d8ff; }
+:root[data-theme="chroma"] .heart-btn:hover { border-color: var(--peri); }
+:root[data-theme="chroma"] .heart-btn.on { color: #ff8794; border-color: rgba(255, 122, 136, .55); background: rgba(60, 14, 24, .88); }
+:root[data-theme="chroma"] .heart-count { background: rgba(14, 14, 18, .92); border-color: rgba(255, 122, 136, .5); color: #ff8794; }
+:root[data-theme="chroma"] .heart-own { background: rgba(255, 90, 110, .16); color: #ff8794; }
+:root[data-theme="chroma"] .hearts-line { background: rgba(255, 90, 110, .1); border-color: rgba(255, 122, 136, .35); color: var(--ink-2); }
+:root[data-theme="chroma"] .hearts-line-ico, :root[data-theme="chroma"] .hearts-line b, :root[data-theme="chroma"] .fp-hearts .hearts-line-ico { color: #ff8794; }
+
+/* 頭像：粉彩底色保留，字用深色 */
+:root[data-theme="chroma"] .avatar, :root[data-theme="chroma"] .avatar-core { color: #1c1c20; border-color: rgba(255, 255, 255, .35); }
+:root[data-theme="chroma"] .avatar.has-img, :root[data-theme="chroma"] .avatar-core.has-img { background: #1b1b20; }
+:root[data-theme="chroma"] .avatar-stack .avatar { border-color: var(--solid); }
+:root[data-theme="chroma"] .avatar-edit-badge { background: var(--solid); color: #d6d8ff; border-color: rgba(255, 255, 255, .3); }
+:root[data-theme="chroma"] .avatar-edit:hover .avatar { border-color: var(--peri); }
+:root[data-theme="chroma"] .idle h3 { color: var(--muted); }
+
+/* 寶石：深色底上換成亮一點的顏色（還是同一組彩色） */
+:root[data-theme="chroma"] .gem-t0 { --gc: #ff6f88; }
+:root[data-theme="chroma"] .gem-t1 { --gc: #bb92ff; }
+:root[data-theme="chroma"] .gem-t2 { --gc: #7aa8ff; }
+:root[data-theme="chroma"] .gem-t3 { --gc: #43d994; }
+:root[data-theme="chroma"] .gem-t4 { --gc: #ffcb3a; }
+:root[data-theme="chroma"] .gem-t5 { --gc: #6acbff; }
+:root[data-theme="chroma"] .gem-t6 { --gc: #c2a2ff; }
+
+/* ── 日曆 ── */
+:root[data-theme="chroma"] .cal-weekdays span:first-child, :root[data-theme="chroma"] .cal-weekdays span:last-child { color: #ff9a8b; }
+:root[data-theme="chroma"] .cal-cell { background: rgba(255, 255, 255, .045); }
+:root[data-theme="chroma"] button.cal-cell { border-color: rgba(255, 255, 255, .12); }
+:root[data-theme="chroma"] button.cal-cell:hover { border-color: var(--peri); }
+:root[data-theme="chroma"] .cal-cell.future { color: #9c9caa; }
+:root[data-theme="chroma"] .cal-cell.has .cal-n { background: rgba(14, 14, 18, .88); color: #fff; }
+:root[data-theme="chroma"] .cal-count { background: var(--coral-solid); color: #fff; }
+:root[data-theme="chroma"] .cal-cell.note-only { background: rgba(123, 125, 255, .16); }
+:root[data-theme="chroma"] .cal-cell.today { border: 2px solid var(--peri); box-shadow: 0 0 12px -1px rgba(123, 125, 255, .8); }
+:root[data-theme="chroma"] .cal-cell.today:not(.has) .cal-n { color: #fff; }
+:root[data-theme="chroma"] .cal-cell.sel { border: 2px solid var(--coral); box-shadow: 0 0 12px -1px rgba(232, 90, 72, .8); }
+:root[data-theme="chroma"] .cal-cell.sel:not(.has) { background: rgba(232, 90, 72, .22); }
+:root[data-theme="chroma"] .cal-cell.sel.has .cal-n { background: var(--coral-solid); color: #fff; }
+:root[data-theme="chroma"] .cal-dot { background: var(--coral); }
+:root[data-theme="chroma"] .streak-nudge { background: rgba(123, 125, 255, .18); color: #d6d8ff; }
+:root[data-theme="chroma"] .streak-line-ico .gem-svg { filter: drop-shadow(0 0 3px rgba(154, 162, 255, .7)); }
+
+/* ── 對話框 ── */
+:root[data-theme="chroma"] .overlay { background: rgba(4, 4, 8, .66); }
+:root[data-theme="chroma"] .modal {
+  background:
+    radial-gradient(ellipse 70% 14% at 50% 0%, rgba(91, 77, 255, .42), transparent 100%),
+    radial-gradient(ellipse 60% 12% at 90% 100%, rgba(232, 90, 72, .22), transparent 100%),
+    var(--solid);
+  border-color: rgba(255, 255, 255, .18);
+  box-shadow: 0 -10px 50px -10px rgba(91, 77, 255, .35);
+}
+:root[data-theme="chroma"] .overlay-light { background: rgba(10, 10, 13, .96); }
+:root[data-theme="chroma"] .modal-lightbox { background: transparent; box-shadow: none; }
+:root[data-theme="chroma"] .modal-head h3 { font-weight: 900; }
+:root[data-theme="chroma"] .lightbox-figure img { background: #fff; border-color: rgba(255, 255, 255, .25); }
+:root[data-theme="chroma"] .sketch-paper { background: #fff; border-color: rgba(255, 255, 255, .3); }
+:root[data-theme="chroma"] .swatch { border-color: var(--solid); box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .4); }
+:root[data-theme="chroma"] .swatch.on { box-shadow: 0 0 0 2.5px #fff; }
+:root[data-theme="chroma"] .tool-btn.on, :root[data-theme="chroma"] .size-btn.on { background: rgba(123, 125, 255, .25); color: #fff; box-shadow: inset 0 0 0 1.5px var(--peri); }
+:root[data-theme="chroma"] .tool-btn:hover, :root[data-theme="chroma"] .size-btn:hover { background: rgba(255, 255, 255, .1); }
+:root[data-theme="chroma"] .shutter { background: transparent; border-color: #fff; }
+:root[data-theme="chroma"] .shutter span { background: var(--coral); }
+:root[data-theme="chroma"] .camera-stage, :root[data-theme="chroma"] .camera-stage video, :root[data-theme="chroma"] .camera-shot { background: #0c0c0f; }
+:root[data-theme="chroma"] .drawing-fig img { background: #fff; }
+:root[data-theme="chroma"] .reply-chip { background: rgba(123, 125, 255, .2); color: #d6d8ff; }
+:root[data-theme="chroma"] .reply-chip-x:hover { background: rgba(255, 255, 255, .15); }
+:root[data-theme="chroma"] .comment-mention { color: #c9ccff; }
+:root[data-theme="chroma"] .cl-latest { border-color: rgba(154, 162, 255, .6); background: linear-gradient(160deg, rgba(91, 77, 255, .22), rgba(232, 90, 72, .1)); }
+:root[data-theme="chroma"] .cl-items li::marker { color: var(--coral); }
+:root[data-theme="chroma"] .cl-old { background: rgba(255, 255, 255, .04); }
+:root[data-theme="chroma"] .fp-tile { background: rgba(255, 255, 255, .05); }
+:root[data-theme="chroma"] .fp-tile.sel { border-color: var(--peri); background: rgba(123, 125, 255, .16); box-shadow: 0 0 0 3px rgba(123, 125, 255, .3); }
+:root[data-theme="chroma"] .fp-tile.eq { border-color: var(--ok); }
+:root[data-theme="chroma"] .fp-tile.eq .fp-tile-sub { color: var(--ok); }
+
+/* ── 提示 ── */
+:root[data-theme="chroma"] .toast {
+  background: rgba(24, 24, 30, .97); color: #fff; border: 1px solid rgba(154, 162, 255, .5);
+  box-shadow: 0 0 22px -4px rgba(123, 125, 255, .65), 0 8px 24px -8px rgba(0, 0, 0, .7);
+}
+:root[data-theme="chroma"] .toast-action { color: #ffb4a8; }
+:root[data-theme="chroma"] .toast.error { background: #a82d26; border-color: rgba(255, 150, 140, .5); }
+
+/* ── 液態玻璃按鈕：深色玻璃 + 漸層光暈邊 ── */
+:root[data-theme="chroma"] .fab {
+  color: #fff; border: 0;
+  background:
+    radial-gradient(120% 90% at 30% 6%, rgba(255, 255, 255, .24), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(160deg, rgba(48, 46, 70, .72), rgba(16, 16, 22, .66));
+  -webkit-backdrop-filter: blur(14px) saturate(170%); backdrop-filter: blur(14px) saturate(170%);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, .28),
+    0 0 20px -2px rgba(123, 125, 255, .6),
+    0 10px 26px -6px rgba(232, 90, 72, .45);
+}
+:root[data-theme="chroma"] .fab::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 2px; pointer-events: none;
+  background: conic-gradient(from var(--chroma-a), #7b7dff, #7fb23a, #e85a48, #9aa2ff, #7b7dff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: chroma-spin 6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { :root[data-theme="chroma"] .fab::before { animation: none; } }
+:root[data-theme="chroma"] .fab .ico { filter: drop-shadow(0 0 5px rgba(154, 162, 255, .9)); }
+@media (hover: hover) {
+  :root[data-theme="chroma"] .fab:hover { box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, .3), 0 0 28px -1px rgba(123, 125, 255, .8), 0 14px 32px -6px rgba(232, 90, 72, .55); }
+}
+:root[data-theme="chroma"] .fab:active { box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, .25), 0 0 14px -2px rgba(123, 125, 255, .6); }
+:root[data-theme="chroma"] .fab:focus-visible { outline-color: rgba(154, 162, 255, .8); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-theme="chroma"] .fab { background: rgba(28, 28, 36, .96); }
+}
