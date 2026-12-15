@@ -1,0 +1,279 @@
+/* ═══════════════════════════════════════════════════════════════
+   Art Day · 聖誕主題（<html data-theme="xmas">）
+   奶油雪白的底、聖誕紅、松針綠、金色；紅色橫幅式的頂部列＋閃爍的小彩燈、慢慢飄下的雪、
+   霜邊的卡片、糖果條紋按鈕、紅絲帶的注意事項、花環跑馬燈、吊飾球形的浮動按鈕。
+   主要文字顏色的對比（WCAG）：內文 #2b1d1a 在 #fffdf8 約 15:1；次要文字 #6a5a54 在 #fbf5e9 約 5.9:1；
+   紅色底上的白字 #fff 在 #a8221b 約 7.6:1；綠色底上的白字在 #1f5f3a 約 8.3:1。（實測數字見 PR 說明）
+   ═══════════════════════════════════════════════════════════════ */
+
+:root[data-theme="xmas"] {
+  --canvas: #fffdf8;
+  --bg: #fffdf8;
+  --solid: #fffdf8;
+  --paper: #fbf5e9;
+  --wash: #e6f1e8;
+  --line: #d4c7a6;
+  --line-soft: #e8e0cc;
+  --orange: #d4a63a;
+  --orange-ink: #1f5f3a;
+  --ink: #2b1d1a;
+  --ink-2: #4a3733;
+  --muted: #6a5a54;
+  --danger: #b3261e;
+  --danger-wash: #fdeceb;
+  --ok: #1f6f43;
+  --ok-wash: #e4f3e8;
+  --xred: #b3261e;
+  --xred-deep: #8f1d17;
+  --xpine: #1f5f3a;
+  --xgold: #d4a63a;
+  --xgold-lt: #f6dd8f;
+  --frost: #cfe0d8;
+  color-scheme: light;
+}
+:root[data-theme="xmas"] ::selection { background: #f6dd8f; color: #2b1d1a; }
+:root[data-theme="xmas"] :focus-visible { outline-color: var(--xpine); }
+
+/* 飄雪畫布（js/snow.js） */
+.snow-canvas { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+
+/* ── 頂部列：紅色橫幅＋金邊＋閃爍的小彩燈 ── */
+:root[data-theme="xmas"] .topbar {
+  background:
+    radial-gradient(ellipse 60% 140% at 50% -60%, rgba(255, 214, 120, .35), transparent 70%),
+    linear-gradient(180deg, #b3261e, #8f1d17);
+  border-bottom: 3px solid var(--xgold);
+  color: #fff;
+}
+:root[data-theme="xmas"] .topbar::before, :root[data-theme="xmas"] .topbar::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 30px; margin-top: 3px; pointer-events: none;
+  background-repeat: repeat-x; background-position: 0 0; background-size: 120px 30px;
+}
+:root[data-theme="xmas"] .topbar::before { background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%2230%22 viewBox=%220 0 120 30%22%3E%3Cpath d=%22M0 2C8 2 15 6 15 6S22 2 30 2 45 6 45 6 52 2 60 2s15 4 15 4 7-4 15-4 15 4 15 4 7-4 15-4%22 fill=%22none%22 stroke=%22%231d3b2a%22 stroke-width=%221.6%22/%3E%3Ccircle cx=%2215%22 cy=%2213%22 r=%229%22 fill=%22%23e8352f%22 opacity=%22.28%22/%3E%3Crect x=%2213%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M11 9h8c1 3 1.6 8-4 10.5C9.4 17 10 12 11 9z%22 fill=%22%23e8352f%22/%3E%3Ccircle cx=%2213.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3Ccircle cx=%2275%22 cy=%2213%22 r=%229%22 fill=%22%233a8dde%22 opacity=%22.28%22/%3E%3Crect x=%2273%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M71 9h8c1 3 1.6 8-4 10.5C69.4 17 70 12 71 9z%22 fill=%22%233a8dde%22/%3E%3Ccircle cx=%2273.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3C/svg%3E"); animation: xmas-twinkle-a 2.4s ease-in-out infinite; }
+:root[data-theme="xmas"] .topbar::after { background-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%2230%22 viewBox=%220 0 120 30%22%3E%3Ccircle cx=%2245%22 cy=%2213%22 r=%229%22 fill=%22%23ffc94a%22 opacity=%22.28%22/%3E%3Crect x=%2243%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M41 9h8c1 3 1.6 8-4 10.5C39.4 17 40 12 41 9z%22 fill=%22%23ffc94a%22/%3E%3Ccircle cx=%2243.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3Ccircle cx=%22105%22 cy=%2213%22 r=%229%22 fill=%22%2335b86a%22 opacity=%22.28%22/%3E%3Crect x=%22103%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M101 9h8c1 3 1.6 8-4 10.5C99.4 17 100 12 101 9z%22 fill=%22%2335b86a%22/%3E%3Ccircle cx=%22103.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3C/svg%3E"); animation: xmas-twinkle-b 2.4s ease-in-out infinite; }
+@keyframes xmas-twinkle-a { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+@keyframes xmas-twinkle-b { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
+:root[data-theme="xmas"] .topbar-inner::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 34px; margin-top: 3px; z-index: -1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 253, 248, .96), rgba(255, 253, 248, .85) 55%, rgba(255, 253, 248, 0));
+}
+:root[data-theme="xmas"] .brand-name { color: #fff; text-shadow: 0 1px 0 rgba(0, 0, 0, .25); }
+:root[data-theme="xmas"] .brand-mark rect { stroke: var(--xgold); }
+:root[data-theme="xmas"] .brand-mark path[stroke="#F2994A"] { stroke: var(--xgold); }
+:root[data-theme="xmas"] .brand-mark circle { fill: var(--xred); }
+:root[data-theme="xmas"] .brand-mark path[stroke="#2A2622"] { stroke: #fff; }
+:root[data-theme="xmas"] .brand-sub { background: rgba(0, 0, 0, .22); border-color: rgba(246, 221, 143, .7); color: #ffeab0; }
+:root[data-theme="xmas"] .demo-bar { padding-top: 26px; background: #f5ecd6; border-bottom-color: var(--xgold); }
+:root[data-theme="xmas"] .demo-dot { background: var(--xred); }
+
+:root[data-theme="xmas"] .view { padding-top: 40px; }
+:root[data-theme="xmas"] .demo-bar + .view { padding-top: 22px; }
+
+/* 導覽：手機在底部（松針綠的圓角選取）；桌面在紅色頂部列裡 */
+:root[data-theme="xmas"] .nav { background: rgba(255, 253, 248, .97); border-top: 0; box-shadow: 0 -6px 18px -10px rgba(31, 95, 58, .45); }
+:root[data-theme="xmas"] .nav::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 5px;
+  background: repeating-linear-gradient(135deg, #b3261e 0 9px, #fff 9px 18px);
+}
+:root[data-theme="xmas"] .nav-item.on { color: var(--xpine); }
+:root[data-theme="xmas"] .nav-item.on .nav-ico { background: var(--xpine); color: #fff; box-shadow: 0 0 0 2px var(--xgold-lt); }
+:root[data-theme="xmas"] .nav-badge { background: var(--xgold); color: #2b1d1a; border-color: #fffdf8; }
+@media (min-width: 760px) {
+  :root[data-theme="xmas"] .nav { background: none; box-shadow: none; }
+  :root[data-theme="xmas"] .nav::before { display: none; }
+  :root[data-theme="xmas"] .nav-item { color: #fde6df; }
+  :root[data-theme="xmas"] .nav-item:hover { background: rgba(255, 255, 255, .14); }
+  :root[data-theme="xmas"] .nav-item.on { background: var(--xpine); border-color: var(--xgold); color: #fff; }
+  :root[data-theme="xmas"] .nav-item.on .nav-ico { background: none; box-shadow: none; color: #fff; }
+  :root[data-theme="xmas"] .nav-badge { border-color: #8f1d17; }
+}
+
+/* 「更換主題」按鈕：保留發光的特別樣子，換成金、白、綠、紅的旋轉邊框 */
+:root[data-theme="xmas"] .theme-btn {
+  background:
+    radial-gradient(circle at 14% -10%, rgba(255, 214, 110, .6), transparent 58%),
+    radial-gradient(circle at 96% 130%, rgba(214, 60, 50, .6), transparent 62%),
+    linear-gradient(#10321f, #10321f),
+    conic-gradient(from var(--chroma-a), #ffd24a, #ffffff, #35b86a, #ff5a4d, #ffd24a);
+  background-clip: padding-box, padding-box, padding-box, border-box;
+  box-shadow: 0 0 14px -1px rgba(255, 214, 110, .75), 0 4px 12px -4px rgba(0, 0, 0, .5);
+}
+:root[data-theme="xmas"] .theme-btn .ico { filter: drop-shadow(0 0 4px rgba(255, 214, 110, .95)); }
+:root[data-theme="xmas"] .theme-btn-text { text-shadow: 0 1px 8px rgba(255, 190, 60, .7); }
+:root[data-theme="xmas"] .theme-btn:focus-visible { outline-color: #fff; }
+
+/* 登入畫面：頂端一條紅色橫幅與小彩燈 */
+:root[data-theme="xmas"] .auth::before, :root[data-theme="xmas"] .auth::after {
+  content: ""; position: absolute; left: 0; right: 0; pointer-events: none;
+}
+:root[data-theme="xmas"] .auth::before { top: 0; height: 56px; background: linear-gradient(180deg, #b3261e, #8f1d17); border-bottom: 3px solid var(--xgold); }
+:root[data-theme="xmas"] .auth::after { top: 59px; height: 30px; background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%2230%22 viewBox=%220 0 120 30%22%3E%3Cpath d=%22M0 2C8 2 15 6 15 6S22 2 30 2 45 6 45 6 52 2 60 2s15 4 15 4 7-4 15-4 15 4 15 4 7-4 15-4%22 fill=%22none%22 stroke=%22%231d3b2a%22 stroke-width=%221.6%22/%3E%3Ccircle cx=%2215%22 cy=%2213%22 r=%229%22 fill=%22%23e8352f%22 opacity=%22.28%22/%3E%3Crect x=%2213%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M11 9h8c1 3 1.6 8-4 10.5C9.4 17 10 12 11 9z%22 fill=%22%23e8352f%22/%3E%3Ccircle cx=%2213.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3Ccircle cx=%2275%22 cy=%2213%22 r=%229%22 fill=%22%233a8dde%22 opacity=%22.28%22/%3E%3Crect x=%2273%22 y=%225%22 width=%224%22 height=%224%22 rx=%221%22 fill=%22%231d3b2a%22/%3E%3Cpath d=%22M71 9h8c1 3 1.6 8-4 10.5C69.4 17 70 12 71 9z%22 fill=%22%233a8dde%22/%3E%3Ccircle cx=%2273.6%22 cy=%2213%22 r=%221.2%22 fill=%22%23fff%22 opacity=%22.7%22/%3E%3C/svg%3E") repeat-x 0 0 / 120px 30px; animation: xmas-twinkle-a 2.4s ease-in-out infinite; }
+:root[data-theme="xmas"] .auth { background: radial-gradient(circle at 12% 12%, #f1e6c9 0, transparent 220px), radial-gradient(circle at 92% 96%, #e2efe4 0, transparent 260px), var(--bg); }
+:root[data-theme="xmas"] .auth-top { z-index: 3; }
+:root[data-theme="xmas"] .auth-card { border-color: var(--frost); box-shadow: 0 0 0 4px #fff, 0 0 0 5.5px #dfece8, 0 16px 34px -18px rgba(31, 95, 58, .5); }
+
+/* ── 按鈕：糖果條紋的聖誕紅 ── */
+:root[data-theme="xmas"] .btn { border-color: var(--line); background: #fff; color: var(--ink); }
+:root[data-theme="xmas"] .btn:hover { background: var(--wash); border-color: var(--xpine); }
+:root[data-theme="xmas"] .btn-primary {
+  background: repeating-linear-gradient(135deg, #b3261e 0 9px, #a01f19 9px 18px);
+  border: 2px solid var(--xgold); color: #fff; font-weight: 900; letter-spacing: .02em;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, .3);
+  box-shadow: 0 6px 14px -6px rgba(143, 29, 23, .65), inset 0 1px 0 rgba(255, 255, 255, .3);
+}
+:root[data-theme="xmas"] .btn-primary:hover { background: repeating-linear-gradient(135deg, #c42b22 0 9px, #b0231c 9px 18px); }
+:root[data-theme="xmas"] .btn-danger { background: #7d1712; border-color: #7d1712; color: #fff; }
+:root[data-theme="xmas"] .btn-danger:hover { background: #951c16; }
+:root[data-theme="xmas"] .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+:root[data-theme="xmas"] .btn-ghost:hover { background: var(--wash); }
+:root[data-theme="xmas"] .icon-btn:hover { background: var(--wash); }
+:root[data-theme="xmas"] .segmented > .on { background: var(--xpine); color: #fff; }
+:root[data-theme="xmas"] .switch-row input:checked + .switch { background: var(--xpine); border-color: var(--xpine); }
+:root[data-theme="xmas"] .count-pill, :root[data-theme="xmas"] .reco-tag { background: var(--xgold); color: #2b1d1a; }
+:root[data-theme="xmas"] .progress > i { background: repeating-linear-gradient(135deg, #b3261e 0 8px, #1f5f3a 8px 16px); }
+:root[data-theme="xmas"] .field > input:focus, :root[data-theme="xmas"] .field > select:focus,
+:root[data-theme="xmas"] .comment-form input:focus, :root[data-theme="xmas"] .wish-form textarea:focus,
+:root[data-theme="xmas"] .cheer-edit-form textarea:focus, :root[data-theme="xmas"] .compose-form textarea:focus {
+  border-color: var(--xpine); box-shadow: 0 0 0 4px rgba(31, 95, 58, .18);
+}
+:root[data-theme="xmas"] .toast { background: var(--xpine); color: #fff; border: 2px solid var(--xgold); }
+:root[data-theme="xmas"] .toast.error { background: #8f1d17; }
+:root[data-theme="xmas"] .toast-action { color: var(--xgold-lt); }
+
+/* ── 卡片：霜邊、頂端一圈白雪 ── */
+:root[data-theme="xmas"] .card, :root[data-theme="xmas"] .post, :root[data-theme="xmas"] .note-card {
+  border-color: var(--frost);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='9' viewBox='0 0 56 9'%3E%3Cpath d='M0 0h56v3c-4 0-5 5-9 5s-5-5-9-5-5 6-10 6-5-6-10-6-5 5-9 5-5-5-9-5z' fill='%23ffffff' stroke='%23d3e3e0' stroke-width='1'/%3E%3C/svg%3E");
+  background-repeat: repeat-x; background-position: 8px 0; background-size: 56px 9px;
+  box-shadow: 0 0 0 3px #fff, 0 0 0 4.5px #e3eeea, 0 10px 20px -14px rgba(31, 95, 58, .45);
+}
+:root[data-theme="xmas"] .post-text { background: var(--paper); }
+:root[data-theme="xmas"] .empty.compact, :root[data-theme="xmas"] .text-empty, :root[data-theme="xmas"] .add-tile { border-color: var(--frost); }
+:root[data-theme="xmas"] .empty-art { background: var(--wash); border-color: var(--frost); color: var(--xpine); }
+
+/* 標題旁的冬青小裝飾 */
+:root[data-theme="xmas"] .section > h2::after, :root[data-theme="xmas"] .notif-title::after,
+:root[data-theme="xmas"] .section-head h3::after, :root[data-theme="xmas"] .modal-head h3::after,
+:root[data-theme="xmas"] .page-head h1::after {
+  content: ""; flex: none; display: inline-block; width: 26px; height: 16px; margin-left: 6px; vertical-align: -2px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='16' viewBox='0 0 26 16'%3E%3Cpath d='M13 9C9 2 3 2 1 5c3 1 5 4 12 4z' fill='%231f5f3a'/%3E%3Cpath d='M13 9c4-7 10-7 12-4-3 1-5 4-12 4z' fill='%232e7d4f'/%3E%3Ccircle cx='11' cy='10' r='2.6' fill='%23c62828'/%3E%3Ccircle cx='15.2' cy='10.4' r='2.6' fill='%23b3261e'/%3E%3Ccircle cx='13' cy='13' r='2.4' fill='%23d93a32'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+:root[data-theme="xmas"] .notif-title .count-pill { order: 0; }
+:root[data-theme="xmas"] .modal-head h3 { display: inline-flex; align-items: center; }
+:root[data-theme="xmas"] .page-head h1 { display: flex; align-items: center; }
+:root[data-theme="xmas"] .eyebrow { color: var(--xred); }
+:root[data-theme="xmas"] .auth-brand p { color: var(--xred); }
+
+/* ── 注意事項：紅絲帶卡片 ── */
+:root[data-theme="xmas"] .notice {
+  position: relative; overflow: hidden; padding: 14px 70px 16px 18px;
+  background: linear-gradient(160deg, #b3261e, #8f1d17);
+  border: 2px solid var(--xgold);
+  box-shadow: inset 0 0 0 4px #8f1d17, inset 0 0 0 5px rgba(246, 221, 143, .7), 0 12px 22px -14px rgba(143, 29, 23, .7);
+}
+:root[data-theme="xmas"] .notice::before {
+  content: ""; position: absolute; top: 0; bottom: 0; right: 18px; width: 26px;
+  background: linear-gradient(90deg, #b8891f, #f1d583 30%, #fbeab0 50%, #f1d583 70%, #b8891f);
+  box-shadow: 0 0 0 1px rgba(80, 50, 0, .25);
+}
+:root[data-theme="xmas"] .notice::after {
+  content: ""; position: absolute; top: 9px; right: 3px; width: 56px; height: 30px;
+  background:
+    radial-gradient(circle 5.5px at 28px 15px, #b8891f 92%, transparent 94%),
+    radial-gradient(ellipse 13px 8px at 14px 14px, #f6dd8f 90%, transparent 92%),
+    radial-gradient(ellipse 13px 8px at 42px 14px, #f6dd8f 90%, transparent 92%);
+  filter: drop-shadow(0 1px 1px rgba(60, 30, 0, .45));
+}
+:root[data-theme="xmas"] .notice-title { color: #fff; }
+:root[data-theme="xmas"] .notice-body { color: #fff; }
+:root[data-theme="xmas"] .notice-link { text-decoration-color: var(--xgold-lt); }
+:root[data-theme="xmas"] .wish-pill { background: #fff; border-color: var(--xgold); color: var(--xpine); }
+:root[data-theme="xmas"] .wish-pill:hover { background: var(--wash); }
+
+/* ── 打氣跑馬燈：松針花環＋小彩燈 ── */
+:root[data-theme="xmas"] .marquee {
+  position: relative; border: 2px solid var(--xgold); min-height: 52px;
+  background:
+    repeating-linear-gradient(62deg, rgba(255, 255, 255, .06) 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(-62deg, rgba(0, 0, 0, .12) 0 2px, transparent 2px 8px),
+    linear-gradient(180deg, #206339, #17492c);
+  box-shadow: 0 10px 18px -12px rgba(23, 73, 44, .8), inset 0 2px 0 rgba(255, 255, 255, .18);
+}
+:root[data-theme="xmas"] .marquee::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 8px; pointer-events: none; z-index: 2;
+  background:
+    radial-gradient(circle 2.6px at 14px 4px, #ff5a4d 92%, transparent 100%),
+    radial-gradient(circle 2.6px at 42px 4px, #ffd24a 92%, transparent 100%),
+    radial-gradient(circle 2.6px at 70px 4px, #6fd4ff 92%, transparent 100%),
+    radial-gradient(circle 2.6px at 98px 4px, #fff 92%, transparent 100%);
+  background-size: 112px 8px; background-repeat: repeat-x;
+  animation: xmas-twinkle-a 2.2s ease-in-out infinite;
+}
+:root[data-theme="xmas"] .mq-btn {
+  background: radial-gradient(circle at 30% 25%, #ff8a7a, #c4271e 48%, #8f1d17 100%); color: #fff; border: 2px solid var(--xgold);
+  margin: 5px 4px 5px 6px; text-shadow: 0 1px 0 rgba(0, 0, 0, .35); box-shadow: inset 0 -3px 5px rgba(0, 0, 0, .22), 0 3px 8px rgba(0, 0, 0, .3);
+}
+:root[data-theme="xmas"] .mq-item { color: #fff; }
+:root[data-theme="xmas"] .mq-dot { width: 10px; height: 10px; background: radial-gradient(circle at 32% 28%, #ffb0a6, #e03a30 50%, #8f1d17); box-shadow: 0 0 0 1.5px var(--xgold); }
+:root[data-theme="xmas"] .mq-by { color: var(--xgold-lt); }
+:root[data-theme="xmas"] .mq-empty { color: #fff; }
+
+/* ── 浮動按鈕：吊飾球 ── */
+:root[data-theme="xmas"] .fab {
+  border: 0; color: #fff; -webkit-backdrop-filter: none; backdrop-filter: none;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, .75) 0, rgba(255, 255, 255, 0) 24%),
+    radial-gradient(circle at 36% 34%, #ff8a7a, #d12f27 46%, #8a1712 100%);
+  box-shadow: inset -5px -7px 12px rgba(0, 0, 0, .28), inset 0 0 0 2px rgba(246, 221, 143, .55), 0 10px 20px -6px rgba(143, 29, 23, .6);
+}
+:root[data-theme="xmas"] .fab::before {
+  content: ""; position: absolute; left: 50%; top: -7px; width: 18px; height: 9px; margin-left: -9px; border-radius: 3px 3px 1px 1px;
+  background: linear-gradient(90deg, #b8891f, #f6dd8f 50%, #b8891f); box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
+:root[data-theme="xmas"] .fab::after {
+  content: ""; position: absolute; left: 50%; top: -13px; width: 8px; height: 8px; margin-left: -4px; border: 2px solid #b8891f; border-bottom: 0; border-radius: 6px 6px 0 0;
+}
+:root[data-theme="xmas"] .fab .ico { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .4)); }
+:root[data-theme="xmas"] .fab.fab-sm {
+  color: #3b2a05;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, .8) 0, rgba(255, 255, 255, 0) 26%),
+    radial-gradient(circle at 36% 34%, #fff0b0, #e3b53f 50%, #8f6a14 100%);
+  box-shadow: inset -4px -6px 10px rgba(80, 50, 0, .3), inset 0 0 0 2px rgba(255, 255, 255, .45), 0 8px 16px -6px rgba(110, 76, 10, .6);
+}
+:root[data-theme="xmas"] .fab.fab-sm .ico { filter: none; }
+:root[data-theme="xmas"] .fab.fab-sm::before { width: 14px; height: 7px; margin-left: -7px; top: -5px; background: linear-gradient(90deg, #7d1712, #d12f27 50%, #7d1712); }
+:root[data-theme="xmas"] .fab.fab-sm::after { top: -10px; width: 6px; height: 6px; margin-left: -3px; border-color: #7d1712; }
+@media (hover: hover) { :root[data-theme="xmas"] .fab:hover { box-shadow: inset -5px -7px 12px rgba(0, 0, 0, .28), inset 0 0 0 2px rgba(246, 221, 143, .75), 0 14px 26px -6px rgba(143, 29, 23, .7); } }
+
+/* ── 日曆、通知、對話框 ── */
+:root[data-theme="xmas"] .cal-cell.today { border: 2px solid var(--xgold); }
+:root[data-theme="xmas"] .cal-cell.sel { border: 2px solid var(--xred); }
+:root[data-theme="xmas"] .cal-cell.sel:not(.has) { background: #fdeceb; }
+:root[data-theme="xmas"] .cal-cell.sel.has .cal-n { background: var(--xred); color: #fff; }
+:root[data-theme="xmas"] .cal-cell.future { color: #736760; }
+:root[data-theme="xmas"] .hearts-line b, :root[data-theme="xmas"] .hearts-line-ico, :root[data-theme="xmas"] .heart-own, :root[data-theme="xmas"] .heart-count { color: #b3261e; }
+:root[data-theme="xmas"] .cal-count { background: var(--xpine); color: #fff; }
+:root[data-theme="xmas"] .poke-card.unread { border-color: var(--xred); background: #fff6f4; }
+:root[data-theme="xmas"] .notif-row.unread .person-name b::after, :root[data-theme="xmas"] .notif-item.unread .notif-text::after { background: var(--xred); }
+:root[data-theme="xmas"] .notif-reply-body { background: #fff; border-color: var(--frost); }
+:root[data-theme="xmas"] .notif-quote { border-left-color: var(--xgold); }
+:root[data-theme="xmas"] .overlay { background: rgba(40, 20, 16, .42); }
+:root[data-theme="xmas"] .overlay-light { background: rgba(255, 253, 248, .97); }
+:root[data-theme="xmas"] .modal {
+  border-color: var(--frost);
+  background:
+    repeating-linear-gradient(135deg, #b3261e 0 10px, #fff 10px 20px, #1f5f3a 20px 30px, #fff 30px 40px) top / 100% 6px no-repeat,
+    var(--bg);
+  padding-top: 26px;
+}
+:root[data-theme="xmas"] .modal-lightbox { background: transparent; }
+:root[data-theme="xmas"] .cl-latest { border-color: var(--xgold); background: #fff9e6; }
+:root[data-theme="xmas"] .cl-items li::marker { color: var(--xred); }
+:root[data-theme="xmas"] .tp-opt.on { border-color: var(--xgold); }
+:root[data-theme="xmas"] .theme-pop { border-color: var(--frost); box-shadow: 0 0 0 3px #fff, 0 18px 40px -12px rgba(31, 95, 58, .5); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="xmas"] .topbar::before, :root[data-theme="xmas"] .topbar::after,
+  :root[data-theme="xmas"] .auth::after, :root[data-theme="xmas"] .marquee::after { animation: none; opacity: 1; }
+}
