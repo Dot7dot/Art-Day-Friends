@@ -17,6 +17,7 @@ import { initExtras, startupExtras, claimFrames, heartBtn, heartsOn, loadLiked, 
 import { initTheme, themeButtonHtml } from './theme.js';
 import { openChangelog, markUpdateSeen } from './changelog.js';
 import { marqueeHtml, mountMarquee } from './marquee.js';
+import { initRemix, viewRemix, fillNotifThumbs } from './remix.js';
 import { cameraMode, openCameraModal } from './camera.js';
 import { isIOS, isAndroid, isMobileDevice, isStandalone, albumName, toFile, saveToAlbum, savedMessage, canShareFiles, downloadFiles, getAutoSave, setAutoSave, requestPersistOnce } from './album.js';
 
@@ -62,6 +63,7 @@ registerServiceWorker();
 initTheme();
 
 initExtras(state, () => render());
+initRemix({ state, mountPhotoInputs }); // 二創區（js/remix.js）：共用「拍照／上傳圖片」的隱藏輸入
 const isDemo = () => state.backend?.mode === 'local';
 const inviteLink = (u) => `${location.origin}${location.pathname}#/add/${encodeURIComponent(u)}`;
 const spinner = '<span class="spinner" aria-hidden="true"></span>';
@@ -253,7 +255,7 @@ async function dailyMaintenance() {
 //  路由
 // ════════════════════════════════════════════════════════════════
 
-const VIEWS = { friends: viewFriends, calendar: viewCalendar, me: viewMe };
+const VIEWS = { friends: viewFriends, calendar: viewCalendar, remix: viewRemix, me: viewMe }; // remix = 二創區（#/remix 與 #/remix/<id>）
 const HOME = 'friends'; // 首頁 = 好友動態
 
 function parseRoute() {
@@ -338,6 +340,7 @@ function renderShell(active) {
         <nav class="nav" aria-label="主選單">
           ${navItem('friends', '好友', 'users', active)}
           ${navItem('calendar', '日曆', 'calendar', active)}
+          ${navItem('remix', '二創區', 'remix', active)}
           ${navItem('me', '我的', 'user', active)}
         </nav>
         ${themeButtonHtml()}
@@ -1976,6 +1979,19 @@ function notifRowHtml(n, openSet = new Set()) {
       </span>
     </div></li>`;
   }
+  if (n.kind === 'remix') {
+    // 有人二創了我的原創：點一下打開那件作品；縮圖用我自己的本機存檔（沒有就只顯示文字）
+    return `<li class="notif-remix"><div class="notif-item reply ${n.readAt ? '' : 'unread'}">
+      ${avatar(n.actor, 36)}
+      <div class="notif-main">
+        <button type="button" class="notif-open" data-notif-open="${esc(n.id)}" aria-label="查看 ${esc(nameOf(n.actor))} 的二創">
+          <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 二創了你的作品</span>
+          <span class="notif-foot"><span class="muted small">${esc(formatAgo(n.createdAt))}</span><span class="notif-go small">查看作品 ${icon('right', 13)}</span></span>
+        </button>
+      </div>
+      <span class="notif-thumb" data-remix-thumb="${esc(n.remixId || '')}" hidden><img alt=""></span>
+    </div></li>`;
+  }
   // 回覆：顯示回覆的完整內容（最多 4 行，太長有「更多」）、被回覆的原留言，點內容會打開那則貼文
   const open = openSet.has(n.id);
   return `<li class="notif-reply${open ? ' open' : ''}" data-notif-li="${esc(n.id)}"><div class="notif-item reply ${n.readAt ? '' : 'unread'}">
@@ -2037,6 +2053,10 @@ function notificationsHtml(list, expanded = false, openSet = new Set()) {
 async function openNotificationDrawing(n) {
   const me = state.me;
   const gone = () => toast('這則貼文已經不在了，只有 24 小時內的貼文看得到');
+  if (n.kind === 'remix') { // 二創通知：打開二創區裡那件原創作品
+    if (n.remixId) location.hash = `#/remix/${encodeURIComponent(n.remixId)}`; else toast('這件作品已經不在了');
+    return;
+  }
   if (!n.drawingId) { gone(); return; }
   let rec = null;
   try { rec = await archive.getDrawing(n.drawingId); } catch { /* 找不到就當作不是自己的 */ }
@@ -2107,7 +2127,7 @@ function mountNotifications(slot, c, list) {
       btn.hidden = !(li.classList.contains('open') || body.scrollHeight > body.clientHeight + 1);
     }
   };
-  const paint = () => { slot.innerHTML = notificationsHtml(list, expanded, openSet); requestAnimationFrame(showMore); };
+  const paint = () => { slot.innerHTML = notificationsHtml(list, expanded, openSet); requestAnimationFrame(showMore); fillNotifThumbs(slot, c); };
   paint();
   window.addEventListener('resize', showMore);
   c.onDispose(() => window.removeEventListener('resize', showMore));

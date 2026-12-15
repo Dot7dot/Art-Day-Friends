@@ -25,6 +25,10 @@ const ERRORS = [
   [/text post limit/i, '同時最多分享 10 則文字貼文，等舊的過期或刪掉一則再發吧'],
   [/(daily )?cloud limit/i, '雲端同時分享的張數已達上限（6 張），這張先存在本機'],
   [/drawing is not live/i, '這張畫已經超過 24 小時，不能再留言了'],
+  [/remix original limit/i, '你同時最多展示 3 件原創作品，等舊的過期或刪掉一件再上傳吧'],
+  [/remix daily limit/i, '24 小時內最多二創 10 次，明天再來吧'],
+  [/original is not live/i, '這件原創作品已經不在了'],
+  [/cannot remix a remix/i, '只能二創原創作品，不能二創別人的二創'],
   [/cheer limit/i, '24 小時內最多留 20 則打氣，明天再來吧'],
   [/wish limit/i, '24 小時內最多許 10 個願望，明天再來許吧'],
   [/invalid reply target|violates foreign key.*reply_to/i, '你要回覆的那則留言已經不見了'],
@@ -71,6 +75,9 @@ const FEATURE_UNSUPPORTED = (what) => Object.assign(
   new Error(`${what}還沒開啟：請網站管理員到 Supabase SQL Editor 重新執行最新的 supabase/schema.sql`),
   { code: 'FEATURE_UNSUPPORTED' },
 );
+const REMIX_COLS = 'id, user_id, parent_id, width, height, caption, created_at, expires_at'; // 不含 image：圖片只由 fetchRemixBlob 讀
+const REMIX_UNSUPPORTED = Object.assign(new Error('二創區還沒開放，請管理員更新資料庫'), { code: 'FEATURE_UNSUPPORTED' });
+const remixErr = (error) => (isMissingSchema(error) ? REMIX_UNSUPPORTED : friendly(error));
 const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 
 // sharePublic：自己的檔案才會查這個欄位（別人的不查）。null = 資料庫還沒有這個欄位（還沒更新 schema.sql）
@@ -189,6 +196,22 @@ export async function createSupabaseBackend(url, anonKey) {
     me = await loadProfile(data.user);
     return { user: me };
   }
+
+  // 二創區的作者資料（用 profiles 一次查回來；已離開的人顯示成「已離開的朋友」）
+  async function remixAuthors(rows) {
+    const ids = [...new Set(rows.map((r) => r.user_id))];
+    const byId = new Map();
+    for (const part of chunk(ids, 80)) {
+      for (const p of await profileQuery((cols) => sb.from('profiles').select(cols).in('id', part))) byId.set(p.id, mapProfile(p));
+    }
+    return byId;
+  }
+  const mapRemix = (r, authors, counts) => ({
+    id: r.id, userId: r.user_id, parentId: r.parent_id || null, caption: r.caption || '', width: r.width, height: r.height,
+    createdAt: r.created_at, expiresAt: r.expires_at,
+    author: authors.get(r.user_id) || { id: r.user_id, username: '', displayName: '已離開的朋友' },
+    ...(counts ? { remixCount: counts.get(r.id) || 0 } : {}),
+  });
 
   const api = {
     mode: 'cloud',
@@ -595,6 +618,81 @@ export async function createSupabaseBackend(url, anonKey) {
       });
     },
 
+    // ── 二創區（所有登入的人都看得到；原創 7 天，二創跟著原創；列表不選 image 欄位）──
+
+    /** 我還在展示的原創數、24 小時內的二創數（上傳前先檢查，免得畫好才被擋下來）；資料庫還沒更新時丟出 FEATURE_UNSUPPORTED */
+    async remixQuota() {
+      const now = new Date().toISOString();
+      const dayAgo = new Date(Date.now() - 864e5).toISOString();
+      const [o, r] = await Promise.all([
+        sb.from('remix_posts').select('id', { count: 'exact', head: true }).eq('user_id', me.id).is('parent_id', null).gt('expires_at', now),
+        sb.from('remix_posts').select('id', { count: 'exact', head: true }).eq('user_id', me.id).not('parent_id', 'is', null).gt('created_at', dayAgo),
+      ]);
+      if (o.error) throw remixErr(o.error);
+      if (r.error) throw remixErr(r.error);
+      return { originals: o.count || 0, remixes: r.count || 0 };
+    },
+
+    async remixList() {
+      const { data, error } = await sb.from('remix_posts').select(REMIX_COLS)
+        .is('parent_id', null).gt('expires_at', new Date().toISOString()).order('created_at', { ascending: false }).limit(120);
+      if (error) throw remixErr(error);
+      const rows = data || [];
+      if (!rows.length) return [];
+      const counts = new Map();
+      for (const part of chunk(rows.map((r) => r.id), 60)) {
+        const res = await sb.from('remix_posts').select('parent_id').in('parent_id', part);
+        if (res.error) throw remixErr(res.error);
+        for (const k of res.data || []) counts.set(k.parent_id, (counts.get(k.parent_id) || 0) + 1);
+      }
+      const authors = await remixAuthors(rows);
+      return rows.map((r) => mapRemix(r, authors, counts));
+    },
+
+    /** { original, remixes }：original 為 null = 這件作品已經不在了（過期或被刪除） */
+    async remixDetail(id) {
+      const { data, error } = await sb.from('remix_posts').select(REMIX_COLS).eq('id', id).is('parent_id', null)
+        .gt('expires_at', new Date().toISOString()).maybeSingle();
+      if (error) throw remixErr(error);
+      if (!data) return { original: null, remixes: [] };
+      const kids = await sb.from('remix_posts').select(REMIX_COLS).eq('parent_id', id).order('created_at', { ascending: false }).limit(200);
+      if (kids.error) throw remixErr(kids.error);
+      const rows = kids.data || [];
+      const authors = await remixAuthors([data, ...rows]);
+      return { original: { ...mapRemix(data, authors), remixCount: rows.length }, remixes: rows.map((r) => mapRemix(r, authors)) };
+    },
+
+    /** 期限、張數都由資料庫決定；回傳實際的 { createdAt, expiresAt }（已經上傳過同一個 id 也會回傳目前的） */
+    async uploadRemix({ id, parentId = null, image, width, height, caption = '' }) {
+      const row = { id, user_id: me.id, parent_id: parentId || null, image, width, height, caption: String(caption ?? '').trim() || null };
+      const { data, error } = await sb.from('remix_posts').insert(row).select('created_at, expires_at').maybeSingle();
+      if (error) {
+        if (error.code === '23505') {
+          const dup = await sb.from('remix_posts').select('created_at, expires_at').eq('id', id).maybeSingle();
+          if (dup.data) return { createdAt: dup.data.created_at, expiresAt: dup.data.expires_at };
+        }
+        throw remixErr(error);
+      }
+      return { createdAt: data.created_at, expiresAt: data.expires_at };
+    },
+
+    /** 刪自己的作品；或刪貼在我的原創底下的二創（規則由資料庫的 RLS 決定）；刪原創會連同它的二創一起刪 */
+    async deleteRemix(id) {
+      const { error } = await sb.from('remix_posts').delete().eq('id', id);
+      if (error) throw remixErr(error);
+    },
+
+    /** 二創區作品的圖片（Blob）：和好友的畫共用裝置快取（key 加上 remix: 前綴）；自己的作品本來就在本機存檔，不寫入快取 */
+    fetchRemixBlob(id) {
+      return getImageBlob(`remix:${id}`, async () => {
+        const { data: row, error } = await sb.from('remix_posts').select('image, user_id, expires_at').eq('id', id).maybeSingle();
+        if (error) throw remixErr(error);
+        if (!row) throw new Error('這件作品已經不在了');
+        if (typeof row.image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(row.image)) throw new Error('圖片格式不正確');
+        return { blob: dataURLToBlob(row.image), expiresAt: row.expires_at, skipStore: row.user_id === me?.id };
+      });
+    },
+
     // ── 許願池 ──
 
     /** 我自己許過的願望（新到舊）；資料庫還沒更新時丟出 code 'FEATURE_UNSUPPORTED' */
@@ -654,15 +752,16 @@ export async function createSupabaseBackend(url, anonKey) {
     },
 
     /**
-     * 我的通知（新到舊）：{ id, kind: 'reply'|'poke', actor, drawingId, commentId, createdAt, readAt, excerpt, parentBody }
+     * 我的通知（新到舊）：{ id, kind: 'reply'|'poke'|'remix', remixId, actor, drawingId, commentId, createdAt, readAt, excerpt, parentBody }
      * excerpt = 回覆的完整內容、parentBody = 被回覆的那則留言。內容存在通知本身（body / parent_body）；
      * 資料庫還沒更新（沒有這兩欄）或舊通知沒有內容時，才退回去讀留言（貼文過期後可能讀不到，就沒有內容）。
      */
     async listNotifications(limit = 30) {
       const base = 'id, kind, actor, drawing_id, comment_id, created_at, read_at';
       const q = (cols) => sb.from('notifications').select(cols).order('created_at', { ascending: false }).limit(limit);
-      let res = await q(`${base}, body, parent_body`);
-      if (res.error && isMissingSchema(res.error)) res = await q(base); // 還沒重新執行 schema.sql：沒有 body 欄位
+      let res = await q(`${base}, remix_id, body, parent_body`);
+      if (res.error && isMissingSchema(res.error)) res = await q(`${base}, body, parent_body`); // 還沒重新執行 schema.sql：沒有 remix_id 欄位
+      if (res.error && isMissingSchema(res.error)) res = await q(base); // 連 body 欄位也沒有
       const { data, error } = res;
       if (error) throw isMissingSchema(error) ? FEATURE_UNSUPPORTED('通知') : friendly(error);
       const rows = data || [];
@@ -688,7 +787,7 @@ export async function createSupabaseBackend(url, anonKey) {
       return rows.map((r) => {
         const c = bodies.get(r.comment_id);
         return {
-          id: r.id, kind: r.kind, drawingId: r.drawing_id, commentId: r.comment_id, createdAt: r.created_at, readAt: r.read_at,
+          id: r.id, kind: r.kind, drawingId: r.drawing_id, remixId: r.remix_id || null, commentId: r.comment_id, createdAt: r.created_at, readAt: r.read_at,
           actor: byId.get(r.actor) || { id: r.actor, username: '', displayName: '已離開的朋友' },
           excerpt: r.body || c?.body || '',
           parentBody: r.parent_body || (c?.reply_to ? parents.get(c.reply_to) : '') || '',

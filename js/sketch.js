@@ -15,7 +15,8 @@ const COLORS = [
 ];
 const WIDTHS = [{ name: '細', value: 5 }, { name: '中', value: 12 }, { name: '粗', value: 28 }];
 
-export function openSketchPad() {
+/** opts.saveLabel：完成按鈕的字（預設「完成，放進今天」）；opts.leaveText：沒存就離開時的提醒 */
+export function openSketchPad({ saveLabel = '完成，放進今天', leaveText = '這張畫還沒放進今天，確定要離開嗎？' } = {}) {
   return new Promise((resolve) => {
     let result = null;
     const content = `
@@ -36,7 +37,7 @@ export function openSketchPad() {
         </div>
         <div class="modal-foot">
           <button class="btn" data-close>取消</button>
-          <button class="btn btn-primary" data-save>${icon('check', 18)}<span>完成，放進今天</span></button>
+          <button class="btn btn-primary" data-save>${icon('check', 18)}<span>${saveLabel}</span></button>
         </div>
       </div>`;
 
@@ -49,7 +50,7 @@ export function openSketchPad() {
       title: '隨手畫',
       content,
       className: 'modal-sketch',
-      beforeClose: async () => result || !strokes.length || confirmDialog('這張畫還沒放進今天，確定要離開嗎？', { ok: '離開', danger: true }),
+      beforeClose: async () => result || !strokes.length || confirmDialog(leaveText, { ok: '離開', danger: true }),
       onClose: () => resolve(result),
     });
 

@@ -5,7 +5,7 @@ import { openDB, promisify, run } from './idb.js';
 
 let dbp;
 function db() {
-  dbp ||= openDB('artday-archive', 2, (d, oldVersion) => {
+  dbp ||= openDB('artday-archive', 3, (d, oldVersion) => {
     if (oldVersion < 1) {
       const drawings = d.createObjectStore('drawings', { keyPath: 'id' });
       drawings.createIndex('byUserDay', ['userId', 'day']);
@@ -16,6 +16,10 @@ function db() {
       const comments = d.createObjectStore('comments', { keyPath: 'id' });
       comments.createIndex('byDrawing', 'drawingId');
       comments.createIndex('byUserDay', ['userId', 'day']);
+    }
+    if (oldVersion < 3) {
+      // 二創區：我自己貼過的原創與二創作品（和 drawings 分開放，所以不會算進日曆、連續天數、成就與「張作品」）
+      d.createObjectStore('remix', { keyPath: 'id' }).createIndex('byUser', 'userId');
     }
   });
   return dbp;
@@ -77,6 +81,29 @@ export function updateDrawings(userId, filter, patch) {
       cur.continue();
     };
   }));
+}
+
+// ── 二創區（我貼過的原創與二創作品）──────────────────
+//
+// { id, userId, parentId|null, day, blob, thumb, width, height, caption, createdAt, expiresAt, source }
+// 放在自己的資料表（不是 drawings）：不會出現在日曆、不算連續天數／成就／「張作品」；雲端的期限到了或被刪除，這裡仍然留著。
+
+export function putRemix(rec) {
+  return run(db(), 'remix', 'readwrite', ({ remix }) => promisify(remix.put(rec)));
+}
+
+export function getRemix(id) {
+  return run(db(), 'remix', 'readonly', ({ remix }) => promisify(remix.get(id)));
+}
+
+export function deleteRemix(id) {
+  return run(db(), 'remix', 'readwrite', ({ remix }) => promisify(remix.delete(id)));
+}
+
+/** 我貼過的全部（新到舊） */
+export async function listRemix(userId) {
+  const list = await run(db(), 'remix', 'readonly', ({ remix }) => promisify(remix.index('byUser').getAll(userId)));
+  return list.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 // ── 文字記錄 ─────────────────────────────────────
@@ -173,11 +200,20 @@ const blobToDataURL = (blob) => new Promise((resolve, reject) => {
 });
 
 export async function exportArchive(user) {
-  const [all, notes, comments] = await Promise.all([
+  const [all, notes, comments, remix] = await Promise.all([
     drawingsInRange(user.id, LOW, HIGH, { kind: 'all' }),
     notesInRange(user.id, LOW, HIGH),
     commentsInRange(user.id, LOW, HIGH),
+    listRemix(user.id),
   ]);
+  const remixOut = [];
+  for (const r of [...remix].reverse()) {
+    if (!r.blob) continue;
+    remixOut.push({
+      id: r.id, parentId: r.parentId || null, day: r.day, createdAt: r.createdAt, expiresAt: r.expiresAt || null,
+      width: r.width, height: r.height, caption: r.caption || '', source: r.source || 'upload', image: await blobToDataURL(r.blob),
+    });
+  }
   all.sort(byCreated);
   const out = [];
   for (const d of all) {
@@ -196,6 +232,7 @@ export async function exportArchive(user) {
     notes: notes.map((n) => ({ day: n.day, text: n.text, updatedAt: n.updatedAt })),
     comments: comments.map((c) => ({ id: c.id, drawingId: c.drawingId, day: c.day, author: c.author, body: c.body, createdAt: c.createdAt })),
     drawings: out,
+    remix: remixOut, // 二創區的作品（舊版備份沒有這個欄位）
   };
 }
 
@@ -252,6 +289,16 @@ export async function importArchive(userId, data, { makeThumb, dataURLToBlob, on
     added++;
   }
   onProgress?.(total, total);
+  for (const r of Array.isArray(data.remix) ? data.remix : []) { // 二創區的作品：放回自己的存檔（不會再上傳）
+    if (!r || !r.id || typeof r.image !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.day || '')) continue;
+    if (await getRemix(r.id)) continue;
+    const blob = dataURLToBlob(r.image);
+    await putRemix({
+      id: r.id, userId, parentId: r.parentId || null, day: r.day, blob, thumb: await makeThumb(blob),
+      width: r.width, height: r.height, caption: String(r.caption || '').slice(0, 100),
+      createdAt: r.createdAt || Date.now(), expiresAt: r.expiresAt || null, source: r.source || 'upload',
+    });
+  }
   for (const n of data.notes || []) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(n.day) || typeof n.text !== 'string') continue;
     const current = await getNote(userId, n.day);
