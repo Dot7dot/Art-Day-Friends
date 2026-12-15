@@ -16,6 +16,8 @@
 --  • 留言可以回覆別人（reply_to）；被回覆的人與被「戳」的人會收到通知（notifications），回覆通知會直接存著回覆與原留言的內容。
 --  • 許願池（wishes）：使用者許願新功能，只有本人看得到自己的願望，網站管理員在 Dashboard 看全部。
 --  • 打氣區（cheers）：登入的使用者互相留言打氣，每則保留 3 天，本人可編輯、刪除。
+--  • 二創區（remix_posts）：登入的使用者都看得到的公開區。原創作品保留 7 天（每人同時最多 3 件），別人可以針對它上傳二創
+--    （跟著原創一起消失、每人每 24 小時最多 10 件）；作者可以刪自己的，原創的作者也能刪別人貼在自己作品下的二創。
 --  • 愛心（drawing_likes）：對好友（或公開）還在分享中的畫按愛心；愛心永久累積，只有畫的主人看得到總數，
 --    可以用來購買頭像外框。外框（frames）：27 款，14 款靠成就解鎖（含 7 款「寶石連勝」），13 款用愛心購買，全部由資料庫判斷。
 -- ════════════════════════════════════════════════════════════════
@@ -936,8 +938,144 @@ create trigger cheers_guard_upd
   for each row execute function public.guard_cheer();
 
 
+-- ── 5e. 二創區（原創作品保留 7 天，別人可以針對它二創）──────────────────────────
+--  • parent_id 是空的 = 「原創作品」；有 parent_id = 「二創作品」，只能二創原創作品（不能二創二創），而且原創還沒過期。
+--  • 所有登入的使用者都看得到還沒過期的作品（不限好友）；寫入時由資料庫固定：
+--      原創：expires_at = 現在 + 7 天，同時最多 3 件還在展示中；
+--      二創：expires_at = 原創的期限（跟著原創一起消失），每人每 24 小時最多 10 件。
+--  • 作者可以刪自己的；原創的作者也可以刪別人貼在自己作品下的二創。刪原創會連同它的二創一起刪（on delete cascade）。
+--  • 沒有 update：作品貼出後不能改。圖片大小限制與 drawings 一樣；列表查詢不選 image 欄位。
+--  • 二創區的貼文不是 drawings：不會算進連續上傳、成就外框或留言連續天數。
+create table if not exists public.remix_posts (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  parent_id  uuid references public.remix_posts (id) on delete cascade,
+  image      text not null check (image ~ '^data:image/(jpeg|png|webp);base64,' and char_length(image) <= 1500000),
+  width      integer check (width between 1 and 8000),
+  height     integer check (height between 1 and 8000),
+  caption    text check (caption is null or char_length(btrim(caption)) <= 100),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create index if not exists remix_posts_expires_idx on public.remix_posts (expires_at);
+create index if not exists remix_posts_parent_idx on public.remix_posts (parent_id);
+create index if not exists remix_posts_user_idx on public.remix_posts (user_id, created_at desc);
+
+alter table public.remix_posts enable row level security;
+
+drop policy if exists "remix_posts: signed-in read live" on public.remix_posts;
+create policy "remix_posts: signed-in read live" on public.remix_posts
+  for select to authenticated using (expires_at > now());
+
+drop policy if exists "remix_posts: insert own" on public.remix_posts;
+create policy "remix_posts: insert own" on public.remix_posts
+  for insert to authenticated with check (user_id = (select auth.uid()));
+
+-- 刪除：自己的；或是貼在「我的原創」底下的二創（原創的作者可以管理自己作品下面的二創）
+drop policy if exists "remix_posts: delete own or on my original" on public.remix_posts;
+create policy "remix_posts: delete own or on my original" on public.remix_posts
+  for delete to authenticated
+  using (
+    user_id = (select auth.uid())
+    or (parent_id is not null and exists (
+      select 1 from public.remix_posts p where p.id = remix_posts.parent_id and p.user_id = (select auth.uid())))
+  );
+
+revoke all on public.remix_posts from public, anon;
+revoke update on public.remix_posts from authenticated;
+grant select, insert, delete on public.remix_posts to authenticated;
+
+-- 寫入時把關（期限、張數、只能二創還沒過期的原創）；前端送來的 created_at / expires_at 一律不採用
+create or replace function public.guard_remix_post()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  par_parent uuid;
+  par_exp    timestamptz;
+  found_par  boolean;
+begin
+  -- 用戶端只能以自己的名義發（auth.uid() 為空 = 管理員在 SQL Editor 執行，不受限制）
+  if auth.uid() is not null and new.user_id is distinct from auth.uid() then
+    raise exception 'cannot post as another user';
+  end if;
+  new.created_at := now();
+  new.caption := nullif(btrim(new.caption), '');
+  -- 同一個人同時送出多筆時排隊，避免一起通過張數檢查
+  perform pg_advisory_xact_lock(hashtextextended('remix:' || new.user_id::text, 0));
+
+  if new.parent_id is null then
+    if (select count(*) from public.remix_posts r
+         where r.user_id = new.user_id and r.parent_id is null and r.expires_at > now()) >= 3 then
+      raise exception 'remix original limit reached (3 live originals)';
+    end if;
+    new.expires_at := now() + interval '7 days';
+  else
+    select true, p.parent_id, p.expires_at into found_par, par_parent, par_exp
+      from public.remix_posts p where p.id = new.parent_id;
+    if found_par is not true or par_exp <= now() then
+      raise exception 'original is not live';
+    end if;
+    if par_parent is not null then
+      raise exception 'cannot remix a remix';
+    end if;
+    if (select count(*) from public.remix_posts r
+         where r.user_id = new.user_id and r.parent_id is not null
+           and r.created_at > now() - interval '24 hours') >= 10 then
+      raise exception 'remix daily limit reached (10 remixes per 24 hours)';
+    end if;
+    new.expires_at := par_exp;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.guard_remix_post() from public, anon, authenticated;
+
+drop trigger if exists remix_posts_guard on public.remix_posts;
+create trigger remix_posts_guard
+  before insert on public.remix_posts
+  for each row execute function public.guard_remix_post();
+
+-- 通知：有人二創了我的原創（自己二創自己的不通知）。remix_id = 被二創的原創作品 id（點通知就開那件作品）
+alter table public.notifications add column if not exists remix_id uuid;
+alter table public.notifications drop constraint if exists notifications_kind_check;
+alter table public.notifications add constraint notifications_kind_check check (kind in ('reply', 'poke', 'remix'));
+
+create or replace function public.notify_remix()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  owner uuid;
+begin
+  if new.parent_id is null then
+    return new;
+  end if;
+  select p.user_id into owner from public.remix_posts p where p.id = new.parent_id;
+  if owner is not null and owner <> new.user_id then
+    insert into public.notifications (recipient, actor, kind, remix_id)
+    values (owner, new.user_id, 'remix', new.parent_id);
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.notify_remix() from public, anon, authenticated;
+
+drop trigger if exists remix_posts_notify on public.remix_posts;
+create trigger remix_posts_notify
+  after insert on public.remix_posts
+  for each row execute function public.notify_remix();
+
+
 -- ── 6. 自動清除過期資料 ──────────────────────────────────────────
--- 只清過期的畫、過期的文字、過期的打氣留言與 30 天前的通知；留言（drawing_comments）刻意不清，畫的主人要永遠看得到。
+-- 只清過期的畫、過期的文字、過期的打氣留言、過期的二創區作品與 30 天前的通知；留言（drawing_comments）刻意不清，畫的主人要永遠看得到。
 create or replace function public.purge_expired()
 returns integer
 language plpgsql
@@ -955,6 +1093,7 @@ begin
   delete from public.notifications where created_at < now() - interval '30 days';
   delete from public.poke_log where created_at < now() - interval '2 days';
   delete from public.cheers where expires_at <= now();
+  delete from public.remix_posts where expires_at <= now();
   return n + m;
 end;
 $$;
@@ -1480,6 +1619,25 @@ end;
 $$;
 
 revoke execute on function public.admin_delete_cheer(uuid) from public, anon, authenticated;
+
+-- 二創區：管理員刪除不適當的作品（原創或二創；刪原創會連同它的二創一起刪；同樣只有 SQL Editor 能用）
+--   select public.admin_delete_remix('作品id');   -- 作品 id 可在 Table Editor → remix_posts 找到
+create or replace function public.admin_delete_remix(p_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  n integer;
+begin
+  delete from public.remix_posts where id = p_id;
+  get diagnostics n = row_count;
+  return case when n > 0 then 'ok: remix post deleted' else 'not found' end;
+end;
+$$;
+
+revoke execute on function public.admin_delete_remix(uuid) from public, anon, authenticated;
 
 
 -- ════════════════════════════════════════════════════════════════

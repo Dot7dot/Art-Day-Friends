@@ -24,6 +24,7 @@ const K_HEARTS = 'artday.demo.hearts';       // [{ drawingId, owner, liker, crea
 const K_FRAME_UNLOCKS = 'artday.demo.frameUnlocks'; // [{ user, frame, source, at }]
 const K_ACTIVITY = 'artday.demo.activity';   // [{ user, kind, day }]
 const K_POKE_DAY = 'artday.demo.pokeDay'; // { 使用者id: 示範好友最近一次來戳的日期 }
+const K_REMIX_DONE = 'artday.demo.remixDone'; // 示範好友已經二創過的原創（每件只來一次）
 
 const DEMO_ARTISTS = [
   {
@@ -87,6 +88,11 @@ const CHEER_CAP = 20;           // 24 小時內
 const CHEER_KEEP = 3 * 864e5;   // 保留 3 天
 const POKE_COOLDOWN = 12 * 36e5; // 同一對人 12 小時內只能戳一次
 const NOTIF_KEEP = 30 * 864e5;
+const REMIX_KEEP = 7 * 864e5;   // 二創區的原創保留 7 天
+const REMIX_CAPTION_MAX = 100;
+const REMIX_ORIGINAL_CAP = 3;   // 同時展示中的原創
+const REMIX_PER_DAY = 10;       // 24 小時內的二創
+const REMIX_DEMO_DELAY = 60_000; // 示範：貼出原創一分鐘後，會有示範畫家來二創
 
 const read = (k, fallback) => {
   try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; }
@@ -101,13 +107,19 @@ async function sha256(text) {
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export async function createLocalBackend() {
-  const cloud = openDB('artday-demo-cloud', 2, (d, oldVersion) => {
+  const cloud = openDB('artday-demo-cloud', 3, (d, oldVersion) => {
     if (oldVersion < 1) {
       d.createObjectStore('drawings', { keyPath: 'id' }).createIndex('byUser', 'userId');
       d.createObjectStore('notes', { keyPath: ['userId', 'day'] });
     }
     // 留言不跟著畫一起清除（和真正的雲端版一樣）
     if (oldVersion < 2) d.createObjectStore('comments', { keyPath: 'id' }).createIndex('byDrawing', 'drawingId');
+    // 二創區（原創與二創共用；parentId 為空 = 原創）
+    if (oldVersion < 3) {
+      const r = d.createObjectStore('remix', { keyPath: 'id' });
+      r.createIndex('byParent', 'parentId');
+      r.createIndex('byUser', 'userId');
+    }
   });
 
   // 確保示範好友存在
@@ -178,10 +190,11 @@ export async function createLocalBackend() {
   async function purgeExpired() {
     const now = nowIso();
     write(K_NOTIFS, notifs().filter((n) => Date.now() - Date.parse(n.createdAt) < NOTIF_KEEP));
-    await run(cloud, ['drawings', 'notes'], 'readwrite', async ({ drawings, notes }) => {
-      const [ds, ns] = await Promise.all([promisify(drawings.getAll()), promisify(notes.getAll())]);
+    await run(cloud, ['drawings', 'notes', 'remix'], 'readwrite', async ({ drawings, notes, remix }) => {
+      const [ds, ns, rs] = await Promise.all([promisify(drawings.getAll()), promisify(notes.getAll()), promisify(remix.getAll())]);
       ds.filter((d) => d.expiresAt <= now).forEach((d) => drawings.delete(d.id));
       ns.filter((x) => x.expiresAt <= now).forEach((x) => notes.delete([x.userId, x.day]));
+      rs.filter((x) => x.expiresAt <= now).forEach((x) => remix.delete(x.id));
     });
   }
 
@@ -311,6 +324,97 @@ export async function createLocalBackend() {
     const a = artists[hashStr(`${me.id}:${day}`) % artists.length];
     addNotif({ recipient: me.id, actor: a.id, kind: 'poke', createdAt: new Date(Date.now() - 1000 * 60 * (3 + (hashStr(day) % 40))).toISOString() });
   }
+
+
+  // ── 二創區的示範資料與規則 ──
+
+  const allRemix = () => run(cloud, 'remix', 'readonly', ({ remix }) => promisify(remix.getAll()));
+  const liveRemix = async () => { const now = nowIso(); return (await allRemix()).filter((r) => r.expiresAt > now); };
+  const pubRemix = (r, counts) => ({
+    id: r.id, userId: r.userId, parentId: r.parentId || null, caption: r.caption || '', width: r.width, height: r.height,
+    createdAt: r.createdAt, expiresAt: r.expiresAt,
+    author: byId(r.userId) || { id: r.userId, username: '', displayName: '已離開的朋友' },
+    ...(counts ? { remixCount: counts.get(r.id) || 0 } : {}),
+  });
+  const REMIX_CAPTIONS = ['今天的靈感：圓圓的東西', '想看你們怎麼畫它', '隨手畫的小風景，歡迎二創！', '只用了橘色和黑色'];
+
+  /** 示範：二創區裡至少有幾件示範畫家的原創（快過期、剩不到 3 件時補一批新的），還有幾件別人的二創 */
+  let seedBusy = null;
+  function ensureDemoRemix() {
+    if (!seedBusy) seedBusy = doSeedRemix().finally(() => { seedBusy = null; });
+    return seedBusy;
+  }
+  async function doSeedRemix() {
+    const live = await liveRemix();
+    if (live.filter((r) => r.demo && !r.parentId).length >= 3) return;
+    const t = Date.now();
+    const tag = t.toString(36);
+    const make = [];
+    const pick = ['demo-momo', 'demo-ashu', 'demo-nana', 'demo-kai'];
+    const ago = [25 * 60e3, 5 * 36e5, 26 * 36e5, 60 * 36e5];
+    pick.forEach((uid, i) => {
+      const a = DEMO_ARTISTS.find((x) => x.id === uid);
+      const at = t - ago[i];
+      make.push({
+        id: `rx-${uid}-${tag}`, userId: uid, parentId: null, demo: true, caption: REMIX_CAPTIONS[i], width: 600, height: 600,
+        image: demoArt(`remix:${uid}:${tag}`, a.themes[i % a.themes.length]),
+        createdAt: new Date(at).toISOString(), expiresAt: new Date(at + REMIX_KEEP).toISOString(),
+      });
+    });
+    // 前兩件各有幾件二創
+    const kids = [['demo-ashu', 'demo-lin', 'demo-kai'], ['demo-momo', 'demo-nana']];
+    kids.forEach((who, i) => {
+      const parent = make[i];
+      who.forEach((uid, j) => {
+        const at = Date.parse(parent.createdAt) + (j + 1) * 7 * 60e3;
+        make.push({
+          id: `rx-${uid}-${tag}-on${i}`, userId: uid, parentId: parent.id, demo: true, caption: '', width: 600, height: 600,
+          image: demoArt(`remix:${uid}:${tag}:${i}`, (j + i + 1) % 4),
+          createdAt: new Date(Math.min(at, t - 60e3)).toISOString(), expiresAt: parent.expiresAt,
+        });
+      });
+    });
+    await run(cloud, 'remix', 'readwrite', ({ remix }) => { make.forEach((r) => remix.put(r)); });
+  }
+
+  /** 示範：我的原創貼出一分鐘後，會有一位示範畫家來二創，並通知我（每件只來一次） */
+  let remixersBusy = null; // 同時被好幾個地方呼叫時共用同一次結果（避免重複通知，也確保呼叫的人等到示範二創寫完）
+  function ensureDemoRemixers() {
+    if (!remixersBusy) remixersBusy = doDemoRemixers().finally(() => { remixersBusy = null; });
+    return remixersBusy;
+  }
+  async function doDemoRemixers() {
+    if (!me) return;
+    const live = await liveRemix();
+    const done = new Set(read(K_REMIX_DONE, []));
+    const fresh = live.filter((r) => r.userId === me.id && !r.parentId && !done.has(r.id) && Date.now() - Date.parse(r.createdAt) >= REMIX_DEMO_DELAY);
+    if (!fresh.length) return;
+    const adds = [];
+    const notes = [];
+    for (const o of fresh) {
+      const a = DEMO_ARTISTS[hashStr(o.id) % DEMO_ARTISTS.length];
+      const at = Date.parse(o.createdAt) + REMIX_DEMO_DELAY;
+      adds.push({
+        id: `rx-${a.id}-on-${o.id}`, userId: a.id, parentId: o.id, demo: true, caption: '', width: 600, height: 600,
+        image: demoArt(`remix:${a.id}:${o.id}`, hashStr(a.id + o.id) % 4),
+        createdAt: new Date(at).toISOString(), expiresAt: o.expiresAt,
+      });
+      notes.push({ recipient: me.id, actor: a.id, kind: 'remix', remixId: o.id, createdAt: new Date(at).toISOString() });
+    }
+    // 先把二創寫進資料庫，成功了才記下「已來過」並送通知：中途離開頁面也不會留下有通知卻沒有二創的情況
+    await run(cloud, 'remix', 'readwrite', ({ remix }) => { adds.forEach((r) => remix.put(r)); });
+    fresh.forEach((o) => done.add(o.id));
+    write(K_REMIX_DONE, [...done]);
+    notes.forEach(addNotif);
+  }
+
+  const remixQuotaNow = async () => {
+    const live = await liveRemix();
+    const mine = live.filter((r) => r.userId === me.id);
+    const dayAgo = Date.now() - 864e5;
+    const allMine = (await allRemix()).filter((r) => r.userId === me.id && r.parentId && Date.parse(r.createdAt) > dayAgo);
+    return { originals: mine.filter((r) => !r.parentId).length, remixes: allMine.length };
+  };
 
   const api = {
     mode: 'local',
@@ -743,6 +847,83 @@ export async function createLocalBackend() {
       return result;
     },
 
+    // ── 二創區（規則同雲端版：原創 7 天、同時最多 3 件；二創跟著原創、24 小時最多 10 件；不能二創二創）──
+
+    async remixQuota() {
+      return remixQuotaNow();
+    },
+
+    async remixList() {
+      await ensureDemoRemix();
+      await ensureDemoRemixers();
+      const live = await liveRemix();
+      const counts = new Map();
+      for (const r of live) if (r.parentId) counts.set(r.parentId, (counts.get(r.parentId) || 0) + 1);
+      return live.filter((r) => !r.parentId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((r) => pubRemix(r, counts));
+    },
+
+    /** { original, remixes }：original 為 null 表示這件作品已經不在了（過期或被刪除） */
+    async remixDetail(id) {
+      await ensureDemoRemix();
+      await ensureDemoRemixers();
+      const live = await liveRemix();
+      const o = live.find((r) => r.id === id && !r.parentId);
+      if (!o) return { original: null, remixes: [] };
+      const kids = live.filter((r) => r.parentId === id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return { original: { ...pubRemix(o), remixCount: kids.length }, remixes: kids.map((r) => pubRemix(r)) };
+    },
+
+    async uploadRemix({ id, parentId = null, image, width, height, caption = '' }) {
+      caption = String(caption ?? '').trim();
+      if ([...caption].length > REMIX_CAPTION_MAX) throw new Error(`說明最多 ${REMIX_CAPTION_MAX} 個字`);
+      if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(image)) throw new Error('圖片格式不正確');
+      const t = Date.now();
+      return run(cloud, 'remix', 'readwrite', async ({ remix }) => {
+        const dup = await promisify(remix.get(id));
+        if (dup) return { createdAt: dup.createdAt, expiresAt: dup.expiresAt };
+        const all = await promisify(remix.getAll());
+        const now = new Date(t).toISOString();
+        let expiresAt;
+        if (!parentId) {
+          if (all.filter((r) => r.userId === me.id && !r.parentId && r.expiresAt > now).length >= REMIX_ORIGINAL_CAP) {
+            throw new Error('你同時最多展示 3 件原創作品，等舊的過期或刪掉一件再上傳吧');
+          }
+          expiresAt = new Date(t + REMIX_KEEP).toISOString();
+        } else {
+          const par = all.find((r) => r.id === parentId);
+          if (!par || par.expiresAt <= now) throw new Error('這件原創作品已經不在了');
+          if (par.parentId) throw new Error('只能二創原創作品，不能二創別人的二創');
+          if (all.filter((r) => r.userId === me.id && r.parentId && t - Date.parse(r.createdAt) < 864e5).length >= REMIX_PER_DAY) {
+            throw new Error('24 小時內最多二創 10 次，明天再來吧');
+          }
+          expiresAt = par.expiresAt;
+          if (par.userId !== me.id) addNotif({ recipient: par.userId, actor: me.id, kind: 'remix', remixId: par.id });
+        }
+        const createdAt = now;
+        remix.put({ id, userId: me.id, parentId: parentId || null, caption, width, height, image, createdAt, expiresAt });
+        return { createdAt, expiresAt };
+      });
+    },
+
+    /** 刪自己的；或刪貼在我的原創底下的二創。刪原創會連同它的二創一起刪 */
+    async deleteRemix(id) {
+      await run(cloud, 'remix', 'readwrite', async ({ remix }) => {
+        const r = await promisify(remix.get(id));
+        if (!r) return;
+        const par = r.parentId ? await promisify(remix.get(r.parentId)) : null;
+        if (r.userId !== me.id && par?.userId !== me.id) throw new Error('只能刪除自己的作品，或貼在自己作品下的二創');
+        if (!r.parentId) for (const k of await promisify(remix.index('byParent').getAll(id))) remix.delete(k.id);
+        remix.delete(id);
+      });
+    },
+
+    /** 圖片 Blob（示範模式的圖片本來就在本機，不需要快取） */
+    async fetchRemixBlob(id) {
+      const r = await run(cloud, 'remix', 'readonly', ({ remix }) => promisify(remix.get(id)));
+      if (!r || r.expiresAt <= nowIso()) throw new Error('這件作品已經不在了');
+      return dataURLToBlob(r.image);
+    },
+
     // ── 許願池（只存在這台裝置）──
 
     async listWishes() {
@@ -805,17 +986,19 @@ export async function createLocalBackend() {
 
     async unreadNotificationCount() {
       ensureDemoPoke();
+      await ensureDemoRemixers();
       return notifs().filter((n) => n.recipient === me.id && !n.readAt).length;
     },
 
     async listNotifications(limit = 30) {
       ensureDemoPoke();
+      await ensureDemoRemixers();
       const comments = await run(cloud, 'comments', 'readonly', ({ comments: store }) => promisify(store.getAll()));
       return notifs().filter((n) => n.recipient === me.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, limit)
         .map((n) => ({
-          id: n.id, kind: n.kind, drawingId: n.drawingId || null, commentId: n.commentId || null, createdAt: n.createdAt, readAt: n.readAt,
+          id: n.id, kind: n.kind, drawingId: n.drawingId || null, remixId: n.remixId || null, commentId: n.commentId || null, createdAt: n.createdAt, readAt: n.readAt,
           actor: byId(n.actor) || { id: n.actor, username: '', displayName: '已離開的朋友' },
           excerpt: n.body || comments.find((c) => c.id === n.commentId)?.body || '',
           parentBody: n.parentBody || comments.find((c) => c.id === comments.find((x) => x.id === n.commentId)?.replyTo)?.body || '',
