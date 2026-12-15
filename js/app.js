@@ -16,6 +16,7 @@ import { initStreaks, gemSlot, gemSvg, gemTier, refreshMine as refreshMyStreak, 
 import { initExtras, startupExtras, claimFrames, heartBtn, heartsOn, loadLiked, toggleHeart, paintHearts, loadMyHearts, heartsLineHtml, framesOn, openFramePicker } from './extras.js';
 import { initTheme, themeButtonHtml } from './theme.js';
 import { openChangelog, markUpdateSeen } from './changelog.js';
+import { marqueeHtml, mountMarquee } from './marquee.js';
 import { cameraMode, openCameraModal } from './camera.js';
 import { isIOS, isAndroid, isMobileDevice, isStandalone, albumName, toFile, saveToAlbum, savedMessage, canShareFiles, downloadFiles, getAutoSave, setAutoSave, requestPersistOnce } from './album.js';
 
@@ -1466,7 +1467,7 @@ async function viewFriends(el, c, sub) {
       <a href="#/friends" role="tab" class="${tab === 'feed' ? 'on' : ''}" aria-selected="${tab === 'feed'}">今日動態</a>
       <a href="#/friends/list" role="tab" class="${tab === 'list' ? 'on' : ''}" aria-selected="${tab === 'list'}">好友名單<span class="nav-badge inline" data-badge hidden></span></a>
     </div>
-    ${tab === 'feed' ? `${noticeHtml()}${wishPillHtml()}<div id="mine-slot"></div><div id="reco-join-slot"></div>` : ''}
+    ${tab === 'feed' ? `${noticeHtml()}${marqueeHtml()}${wishPillHtml()}<div id="mine-slot"></div><div id="reco-join-slot"></div>` : ''}
     <div id="friends-body"><div class="loading">${spinner}<span>載入中…</span></div></div>`;
   applyBadge();
   const body = $('#friends-body', el);
@@ -1475,7 +1476,10 @@ async function viewFriends(el, c, sub) {
     mine.photo = mountAddButton(el, c, mine);
     mountPokeButton(el, c);
     $('[data-wish-open]', el)?.addEventListener('click', openWishPool);
-    $('[data-cheer-open]', el)?.addEventListener('click', openCheerBoard);
+    const marquee = mountMarquee(el, { getCheers: () => state.backend.listCheers(), openBoard: () => openCheerBoard({ onChange: () => marquee.refresh() }) });
+    $('[data-cheer-open]', el)?.addEventListener('click', () => openCheerBoard({ onChange: () => marquee.refresh() }));
+    c.onDispose(() => marquee.destroy());
+    marquee.refresh();
     $('[data-changelog-open]', el)?.addEventListener('click', openChangelog);
     mine.repaint();
     // 沒有重新整理按鈕：每次進來都會載入；回到這個分頁（或切回 App）時，超過 1 分鐘就再更新一次
@@ -1485,6 +1489,7 @@ async function viewFriends(el, c, sub) {
       if (document.hidden || refreshing || !c.alive || Date.now() - loadedAt < 60_000) return;
       refreshing = true;
       mine.repaint();
+      marquee.refresh();
       paintFeed(body, c)
         .then(() => { loadedAt = Date.now(); })
         .catch((e) => console.warn('feed refresh failed', e))
@@ -1616,7 +1621,6 @@ function noticeHtml() {
 function wishPillHtml() {
   return `<div class="wish-row">
     <button type="button" class="wish-pill" data-wish-open aria-haspopup="dialog">${icon('star', 18)}<span>許願池</span></button>
-    <button type="button" class="wish-pill" data-cheer-open aria-haspopup="dialog">${icon('heart', 18)}<span>打氣區</span></button>
     <button type="button" class="wish-pill" data-changelog-open aria-haspopup="dialog">${icon('megaphone', 18)}<span>更新公告</span></button>
   </div>`;
 }
@@ -1730,7 +1734,7 @@ const cheerItemHtml = (c, mine) => `<li class="cheer-item" data-cheer="${esc(c.i
 </li>`;
 
 /** 打氣區：所有人的打氣留言板，每則保留 3 天；自己的可以編輯、刪除 */
-function openCheerBoard() {
+function openCheerBoard({ onChange } = {}) {
   const m = openModal({
     title: '打氣區',
     className: 'modal-wish modal-cheer',
@@ -1815,6 +1819,7 @@ function openCheerBoard() {
       cheers = [c, ...cheers];
       ta.value = '';
       paint();
+      onChange?.();
       toast('打氣送出去了！');
     } catch (err) { fail(err, '送出失敗'); }
     setBusy(btn, false);
@@ -1837,6 +1842,7 @@ function openCheerBoard() {
       cheers = cheers.filter((c) => c.id !== id);
       if (editingId === id) editingId = null;
       paint();
+      onChange?.();
       toast('已刪除');
     } catch (err) { fail(err, '刪除失敗'); }
   });
@@ -1853,6 +1859,7 @@ function openCheerBoard() {
       cheers = cheers.map((x) => (x.id === c.id ? c : x));
       editingId = null;
       paint();
+      onChange?.();
       toast('已更新');
     } catch (err) {
       fail(err, '儲存失敗');
@@ -1959,7 +1966,7 @@ const NOTIF_SHOW = 3;          // 先顯示最近幾則
 const NOTIF_WEEK = 7 * 864e5;  // 展開後顯示多久以內的全部通知
 
 /** 一則通知（戳、回覆）的 HTML：回覆可以點開對應的貼文，戳只是一行字 */
-function notifRowHtml(n) {
+function notifRowHtml(n, openSet = new Set()) {
   if (n.kind === 'poke') {
     return `<li><div class="notif-item static ${n.readAt ? '' : 'unread'}">
       ${avatar(n.actor, 36)}
@@ -1969,21 +1976,27 @@ function notifRowHtml(n) {
       </span>
     </div></li>`;
   }
-  return `<li><button type="button" class="notif-item ${n.readAt ? '' : 'unread'}" data-notif-open="${esc(n.id)}">
+  // 回覆：顯示回覆的完整內容（最多 4 行，太長有「更多」）、被回覆的原留言，點內容會打開那則貼文
+  const open = openSet.has(n.id);
+  return `<li class="notif-reply${open ? ' open' : ''}" data-notif-li="${esc(n.id)}"><div class="notif-item reply ${n.readAt ? '' : 'unread'}">
     ${avatar(n.actor, 36)}
-    <span class="notif-main">
-      <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 回覆了你的留言</span>
-      ${n.excerpt ? `<span class="notif-excerpt">${esc(n.excerpt)}</span>` : ''}
-      <span class="muted small">${esc(formatAgo(n.createdAt))}</span>
-    </span>
-  </button></li>`;
+    <div class="notif-main">
+      <button type="button" class="notif-open" data-notif-open="${esc(n.id)}" aria-label="查看 ${esc(nameOf(n.actor))} 回覆的貼文">
+        <span class="notif-text"><b>${esc(nameOf(n.actor))}</b> 回覆了你的留言</span>
+        ${n.parentBody ? `<span class="notif-quote">回覆你的留言：「${esc(n.parentBody)}」</span>` : ''}
+        ${n.excerpt ? `<span class="notif-reply-body">${esc(n.excerpt)}</span>` : ''}
+        <span class="notif-foot"><span class="muted small">${esc(formatAgo(n.createdAt))}</span><span class="notif-go small">查看貼文 ${icon('right', 13)}</span></span>
+      </button>
+      ${n.excerpt ? `<button type="button" class="notif-expand" data-notif-expand="${esc(n.id)}" aria-expanded="${open}" hidden>${open ? '收起' : '更多'}</button>` : ''}
+    </div>
+  </div></li>`;
 }
 
 /**
  * 「我的」的通知區：沒讀的戳先用「誰戳了你」卡片提醒，下面是通知清單（戳與回覆合在一起，新的在前）。
  * 清單先顯示最近 3 則；「展開」顯示 7 天內的全部，「收合」回到 3 則。
  */
-function notificationsHtml(list, expanded = false) {
+function notificationsHtml(list, expanded = false, openSet = new Set()) {
   const now = Date.now();
   const recent = list.filter((n) => now - Date.parse(n.createdAt) < NOTIF_WEEK); // 7 天內
   const unreadPokes = recent.filter((n) => n.kind === 'poke' && !n.readAt);
@@ -2010,7 +2023,7 @@ function notificationsHtml(list, expanded = false) {
     html += `<section class="notif-block" aria-label="通知">
       <h2 class="notif-title">${icon('bell', 22)}<span>通知</span>${expanded ? '<span class="muted small notif-range">最近 7 天</span>' : ''}</h2>
       <div class="card notif-card">
-        <ul class="notif-list" data-notif-list>${shown.map(notifRowHtml).join('')}</ul>
+        <ul class="notif-list" data-notif-list>${shown.map((n) => notifRowHtml(n, openSet)).join('')}</ul>
         ${recent.length > NOTIF_SHOW ? (expanded
     ? '<button type="button" class="btn btn-small btn-ghost notif-more" data-notif-toggle="collapse">收合</button>'
     : `<button type="button" class="btn btn-small btn-ghost notif-more" data-notif-toggle="expand">展開（共 ${recent.length} 則）</button>`) : ''}
@@ -2084,9 +2097,32 @@ async function openNotificationDrawing(n) {
 function mountNotifications(slot, c, list) {
   if (!slot || !list?.length) return;
   let expanded = false; // 預設收合：只顯示最近 3 則
-  const paint = () => { slot.innerHTML = notificationsHtml(list, expanded); };
+  const openSet = new Set(); // 已經按「更多」展開的回覆
+  // 內容超過 4 行才顯示「更多」；展開過的一律顯示「收起」
+  const showMore = () => {
+    for (const li of slot.querySelectorAll('.notif-reply')) {
+      const body = li.querySelector('.notif-reply-body');
+      const btn = li.querySelector('[data-notif-expand]');
+      if (!body || !btn) continue;
+      btn.hidden = !(li.classList.contains('open') || body.scrollHeight > body.clientHeight + 1);
+    }
+  };
+  const paint = () => { slot.innerHTML = notificationsHtml(list, expanded, openSet); requestAnimationFrame(showMore); };
   paint();
+  window.addEventListener('resize', showMore);
+  c.onDispose(() => window.removeEventListener('resize', showMore));
   slot.addEventListener('click', (e) => {
+    const ex = e.target.closest('[data-notif-expand]');
+    if (ex) {
+      const id = ex.dataset.notifExpand;
+      const li = ex.closest('.notif-reply');
+      const on = !openSet.has(id);
+      if (on) openSet.add(id); else openSet.delete(id);
+      li.classList.toggle('open', on);
+      ex.textContent = on ? '收起' : '更多';
+      ex.setAttribute('aria-expanded', String(on));
+      return;
+    }
     if (e.target.closest('[data-go-draw]')) { location.hash = '#/calendar'; return; }
     const tg = e.target.closest('[data-notif-toggle]');
     if (tg) { expanded = tg.dataset.notifToggle === 'expand'; paint(); $('[data-notif-toggle]', slot)?.focus(); return; }

@@ -668,7 +668,7 @@ export async function createLocalBackend() {
       await putCloudComment(c);
       if (d.userId !== me.id) addActivity(me.id, 'comment_other', taipeiDay());
       // 回覆別人 → 通知對方（回覆自己不通知）
-      if (parent && parent.author !== me.id) addNotif({ recipient: parent.author, actor: me.id, kind: 'reply', drawingId, commentId: c.id });
+      if (parent && parent.author !== me.id) addNotif({ recipient: parent.author, actor: me.id, kind: 'reply', drawingId, commentId: c.id, body: body.slice(0, 500), parentBody: String(parent.body || '').slice(0, 500) });
       return pubComment(c);
     },
 
@@ -817,7 +817,8 @@ export async function createLocalBackend() {
         .map((n) => ({
           id: n.id, kind: n.kind, drawingId: n.drawingId || null, commentId: n.commentId || null, createdAt: n.createdAt, readAt: n.readAt,
           actor: byId(n.actor) || { id: n.actor, username: '', displayName: '已離開的朋友' },
-          excerpt: comments.find((c) => c.id === n.commentId)?.body || '',
+          excerpt: n.body || comments.find((c) => c.id === n.commentId)?.body || '',
+          parentBody: n.parentBody || comments.find((c) => c.id === comments.find((x) => x.id === n.commentId)?.replyTo)?.body || '',
         }));
     },
 

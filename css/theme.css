@@ -418,3 +418,74 @@ html::after {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-theme="chroma"] .fab { background: rgba(28, 28, 36, .96); }
 }
+
+/* ── 3. 主題選擇器（按「更換主題」跳出的小浮層）──────────── */
+
+.theme-pop {
+  position: fixed; z-index: 150; max-width: calc(100vw - 24px); padding: 12px;
+  background: var(--solid, var(--bg)); color: var(--ink); border: 1.5px solid var(--line); border-radius: 22px;
+  box-shadow: 0 18px 50px -12px rgba(30, 20, 10, .38), 0 2px 8px rgba(30, 20, 10, .12);
+  opacity: 0; transform: translateY(-8px) scale(.97); transform-origin: top right;
+  transition: opacity .16s ease, transform .18s ease;
+}
+.theme-pop.open { opacity: 1; transform: none; }
+.tp-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 2px 6px 10px; }
+.tp-head b { font-size: 15px; font-weight: 900; }
+.tp-list { display: grid; gap: 8px; }
+.tp-opt {
+  display: flex; align-items: center; gap: 12px; width: 100%; margin: 0; padding: 9px 12px 9px 9px; text-align: left;
+  border: 2px solid var(--line-soft); border-radius: 16px; background: var(--paper); color: var(--ink);
+  font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: border-color .15s, transform .1s, background .15s;
+}
+.tp-opt:hover { border-color: var(--line); }
+.tp-opt:active { transform: scale(.985); }
+.tp-opt.on { border-color: var(--orange); background: var(--wash); }
+.tp-opt:focus-visible { outline: 2.5px solid var(--orange-ink); outline-offset: 2px; }
+.tp-meta { display: grid; gap: 1px; min-width: 0; flex: 1; line-height: 1.35; }
+.tp-meta b { font-size: 15.5px; font-weight: 900; }
+.tp-meta span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.tp-check { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; }
+.tp-opt.on .tp-check { background: var(--orange-ink); }
+.tp-opt.on .tp-check .ico { stroke-width: 3; }
+
+/* 迷你預覽：每個主題一張小小的頁面縮圖 */
+.tp-sw {
+  position: relative; flex: none; width: 62px; height: 46px; border-radius: 11px; overflow: hidden;
+  display: block; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .12);
+}
+.tp-sw i, .tp-sw b, .tp-sw em { position: absolute; display: block; font-style: normal; }
+.tp-sw-classic { background: #fff; }
+.tp-sw-classic i:nth-child(1) { left: 0; right: 0; top: 0; height: 9px; background: #fff; border-bottom: 2px solid #fbe3cf; }
+.tp-sw-classic i:nth-child(2) { left: 7px; right: 7px; top: 16px; height: 16px; border: 1.5px solid #f6c9a3; border-radius: 6px; background: #fffaf5; }
+.tp-sw-classic i:nth-child(3) { left: 14px; top: 21px; width: 20px; height: 5px; border-radius: 3px; background: #f2994a; }
+.tp-sw-chroma { background: radial-gradient(ellipse 80% 40% at 50% 0%, #5b4dff, transparent), radial-gradient(ellipse 70% 40% at 80% 110%, #e85a48, transparent), #141416; }
+.tp-sw-chroma i:nth-child(1) { left: 7px; right: 7px; top: 15px; height: 17px; border-radius: 6px; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .25); }
+.tp-sw-chroma i:nth-child(2) { left: 13px; top: 21px; width: 24px; height: 5px; border-radius: 3px; background: #7fb23a; }
+.tp-sw-chroma i:nth-child(3) { left: 0; right: 0; bottom: 0; height: 4px; background: linear-gradient(90deg, #7b7dff, #e85a48, #7fb23a); }
+.tp-sw-xmas { background: #fffdf8; }
+.tp-sw-xmas b { left: 0; right: 0; top: 0; height: 11px; background: #a8221b; border-bottom: 2px solid #e0b64a; }
+.tp-sw-xmas i:nth-child(2) { left: 5px; top: 13px; width: 5px; height: 7px; border-radius: 50%; background: #ffc94a; box-shadow: 14px 0 0 #35b86a, 28px 0 0 #3a8dde, 42px 0 0 #e8352f; }
+.tp-sw-xmas i:nth-child(3) { left: 7px; right: 7px; top: 25px; height: 14px; border-radius: 6px; background: #fff; border: 1.5px solid #cfe0d8; }
+.tp-sw-xmas em { left: 13px; top: 30px; width: 22px; height: 5px; border-radius: 3px; background: #1f5f3a; }
+
+@media (prefers-reduced-motion: reduce) { .theme-pop { transition: none; transform: none; } }
+:root[data-theme="chroma"] .theme-pop { --solid: #1b1b20; background: #1b1b20; box-shadow: 0 18px 50px -10px rgba(0, 0, 0, .75), 0 0 0 1px rgba(154, 162, 255, .3); }
+:root[data-theme="chroma"] .tp-opt { background: rgba(255, 255, 255, .06); }
+:root[data-theme="chroma"] .tp-opt.on { background: rgba(123, 125, 255, .2); }
+:root[data-theme="chroma"] .tp-opt.on .tp-check { background: var(--coral-solid); }
+
+/* ── 打氣跑馬燈：Chroma 版（深色玻璃＋漸層光邊）── */
+:root[data-theme="chroma"] .marquee {
+  border: 1px solid rgba(154, 162, 255, .45);
+  background: radial-gradient(ellipse 60% 140% at 0% 50%, rgba(91, 77, 255, .35), transparent 70%), radial-gradient(ellipse 50% 140% at 100% 50%, rgba(232, 90, 72, .22), transparent 70%), rgba(14, 14, 18, .88);
+  box-shadow: 0 0 20px -8px rgba(123, 125, 255, .7);
+}
+:root[data-theme="chroma"] .mq-btn { background: var(--coral-solid); color: #fff; }
+:root[data-theme="chroma"] .mq-item { color: #fff; }
+:root[data-theme="chroma"] .mq-dot { background: var(--peri); }
+:root[data-theme="chroma"] .mq-by { color: #c9ccff; }
+:root[data-theme="chroma"] .mq-empty { color: var(--ink-2); }
+:root[data-theme="chroma"] .notif-reply-body { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .16); color: #fff; }
+:root[data-theme="chroma"] .notif-quote { border-left-color: var(--peri); }
+:root[data-theme="chroma"] .notif-go, :root[data-theme="chroma"] .notif-expand { color: #c9ccff; }
+:root[data-theme="chroma"] .notif-expand:hover { background: rgba(255, 255, 255, .1); }

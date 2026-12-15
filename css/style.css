@@ -1346,3 +1346,73 @@ button.cal-cell:focus-visible { outline: 2px solid var(--orange); outline-offset
 .fp-group { margin-top: 14px; }
 .fp-group-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 14px; font-weight: 900; color: var(--ink-2); }
 .fp-group-title .gem-svg { filter: none; }
+
+/* ── 通知：回覆的完整內容與原留言 ─────────────────── */
+
+.notif-item.reply { cursor: default; padding: 12px 0; }
+.notif-item.reply:hover { background: none; }
+.notif-open {
+  display: grid; gap: 4px; width: 100%; margin: 0; padding: 0; text-align: left; font: inherit; color: inherit;
+  border: 0; background: none; cursor: pointer; border-radius: var(--r-xs);
+}
+.notif-open:focus-visible { outline-offset: 4px; }
+.notif-quote {
+  font-size: 12.5px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  padding-left: 9px; border-left: 3px solid var(--line);
+}
+.notif-reply-body {
+  margin-top: 2px; padding: 9px 12px; border-radius: 6px var(--r-sm) var(--r-sm) var(--r-sm); background: var(--paper); border: var(--lw) solid var(--line-soft);
+  color: var(--ink); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.notif-reply.open .notif-reply-body { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.notif-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.notif-go { display: inline-flex; align-items: center; gap: 2px; color: var(--orange-ink); font-weight: 800; }
+.notif-expand {
+  justify-self: start; margin: 4px 0 0 -6px; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--pill);
+  background: none; color: var(--orange-ink); font-size: 13px; font-weight: 800; cursor: pointer;
+}
+.notif-expand:hover { background: var(--wash); }
+.notif-expand[hidden] { display: none; }
+
+/* ── 打氣跑馬燈（首頁）──────────────────────────────
+   左邊一顆「打氣」按鈕，右邊是由右往左循環捲動的所有打氣。 */
+
+.marquee {
+  display: flex; align-items: stretch; gap: 0; margin: 0 0 12px; min-height: 48px;
+  border: var(--lw) solid var(--line); border-radius: var(--pill); background: var(--paper); overflow: hidden;
+}
+.mq-btn {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; margin: 5px; padding: 0 14px 0 11px; border: 0; border-radius: var(--pill);
+  background: var(--orange); color: var(--ink); font-size: 14px; font-weight: 900; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  position: relative; z-index: 1; transition: transform .1s;
+}
+.mq-btn:active { transform: scale(.95); }
+.mq-btn .ico { stroke-width: 2.2; }
+.mq-view {
+  position: relative; flex: 1; min-width: 0; display: flex; align-items: center; overflow: hidden; cursor: pointer;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+  touch-action: pan-y;
+}
+.mq-track { display: flex; width: max-content; will-change: transform; }
+.mq-set { display: flex; flex: none; margin: 0; padding: 0; list-style: none; }
+.mq-item { flex: none; display: inline-flex; align-items: center; gap: 8px; margin-right: 44px; white-space: nowrap; font-size: 14.5px; line-height: 1.4; color: var(--ink); }
+.mq-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); flex: none; }
+.mq-by { font-weight: 800; color: var(--orange-ink); }
+.mq-empty { margin: 0; padding: 0 14px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; color: var(--muted); }
+.marquee.is-empty .mq-view { -webkit-mask-image: none; mask-image: none; }
+
+@keyframes mq-slide { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+.marquee.is-moving .mq-track { animation: mq-slide var(--mq-dur, 40s) linear infinite; }
+@media (hover: hover) { .marquee.is-moving:hover .mq-track { animation-play-state: paused; } }
+.marquee.is-held .mq-track, .marquee:focus-within .mq-track { animation-play-state: paused; }
+
+/* 減少動態：不捲動，變成可以左右滑動的靜態清單 */
+@media (prefers-reduced-motion: reduce) {
+  .marquee.is-moving .mq-track { animation: none; }
+  .mq-view { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x proximity; scrollbar-width: none; touch-action: pan-x pan-y; }
+  .mq-view::-webkit-scrollbar { display: none; }
+  .mq-item { scroll-snap-align: start; }
+}

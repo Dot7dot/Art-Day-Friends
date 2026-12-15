@@ -653,28 +653,47 @@ export async function createSupabaseBackend(url, anonKey) {
       return count || 0;
     },
 
-    /** 我的通知（新到舊）：{ id, kind: 'reply'|'poke', actor, drawingId, commentId, createdAt, readAt, excerpt } */
+    /**
+     * 我的通知（新到舊）：{ id, kind: 'reply'|'poke', actor, drawingId, commentId, createdAt, readAt, excerpt, parentBody }
+     * excerpt = 回覆的完整內容、parentBody = 被回覆的那則留言。內容存在通知本身（body / parent_body）；
+     * 資料庫還沒更新（沒有這兩欄）或舊通知沒有內容時，才退回去讀留言（貼文過期後可能讀不到，就沒有內容）。
+     */
     async listNotifications(limit = 30) {
-      const { data, error } = await sb.from('notifications')
-        .select('id, kind, actor, drawing_id, comment_id, created_at, read_at').order('created_at', { ascending: false }).limit(limit);
+      const base = 'id, kind, actor, drawing_id, comment_id, created_at, read_at';
+      const q = (cols) => sb.from('notifications').select(cols).order('created_at', { ascending: false }).limit(limit);
+      let res = await q(`${base}, body, parent_body`);
+      if (res.error && isMissingSchema(res.error)) res = await q(base); // 還沒重新執行 schema.sql：沒有 body 欄位
+      const { data, error } = res;
       if (error) throw isMissingSchema(error) ? FEATURE_UNSUPPORTED('通知') : friendly(error);
       const rows = data || [];
       if (!rows.length) return [];
       const actorIds = [...new Set(rows.map((r) => r.actor))];
       const profiles = await profileQuery((cols) => sb.from('profiles').select(cols).in('id', actorIds));
       const byId = new Map(profiles.map((p) => [p.id, mapProfile(p)]));
-      // 回覆的內容（看不到或已刪除就沒有摘要）
-      const cids = [...new Set(rows.filter((r) => r.kind === 'reply' && r.comment_id).map((r) => r.comment_id))];
+      // 沒有內容的回覆通知：從留言補（看不到或已刪除就沒有）
       const bodies = new Map();
+      const parents = new Map();
+      const cids = [...new Set(rows.filter((r) => r.kind === 'reply' && r.comment_id && !r.body).map((r) => r.comment_id))];
       if (cids.length) {
-        const res = await sb.from('drawing_comments').select('id, body').in('id', cids);
-        if (!res.error) for (const c of res.data || []) bodies.set(c.id, c.body);
+        const cres = await sb.from('drawing_comments').select('id, body, reply_to').in('id', cids);
+        if (!cres.error) {
+          for (const c of cres.data || []) bodies.set(c.id, c);
+          const pids = [...new Set((cres.data || []).map((c) => c.reply_to).filter(Boolean))];
+          if (pids.length) {
+            const pres = await sb.from('drawing_comments').select('id, body').in('id', pids);
+            if (!pres.error) for (const c of pres.data || []) parents.set(c.id, c.body);
+          }
+        }
       }
-      return rows.map((r) => ({
-        id: r.id, kind: r.kind, drawingId: r.drawing_id, commentId: r.comment_id, createdAt: r.created_at, readAt: r.read_at,
-        actor: byId.get(r.actor) || { id: r.actor, username: '', displayName: '已離開的朋友' },
-        excerpt: bodies.get(r.comment_id) || '',
-      }));
+      return rows.map((r) => {
+        const c = bodies.get(r.comment_id);
+        return {
+          id: r.id, kind: r.kind, drawingId: r.drawing_id, commentId: r.comment_id, createdAt: r.created_at, readAt: r.read_at,
+          actor: byId.get(r.actor) || { id: r.actor, username: '', displayName: '已離開的朋友' },
+          excerpt: r.body || c?.body || '',
+          parentBody: r.parent_body || (c?.reply_to ? parents.get(c.reply_to) : '') || '',
+        };
+      });
     },
 
     async markNotificationsRead() {

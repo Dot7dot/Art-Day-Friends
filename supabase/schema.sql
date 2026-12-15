@@ -13,7 +13,7 @@
 --  • 好友可以在還在分享中的畫上留言；留言是很小的純文字，永久保留給畫的主人。
 --  • 推薦貼文（選擇加入）：profiles.share_public = true 的人，24 小時內的畫與文字
 --    非好友也看得到（只能看，不能留言）。預設關閉，要使用者自己打開。
---  • 留言可以回覆別人（reply_to）；被回覆的人與被「戳」的人會收到通知（notifications）。
+--  • 留言可以回覆別人（reply_to）；被回覆的人與被「戳」的人會收到通知（notifications），回覆通知會直接存著回覆與原留言的內容。
 --  • 許願池（wishes）：使用者許願新功能，只有本人看得到自己的願望，網站管理員在 Dashboard 看全部。
 --  • 打氣區（cheers）：登入的使用者互相留言打氣，每則保留 3 天，本人可編輯、刪除。
 --  • 愛心（drawing_likes）：對好友（或公開）還在分享中的畫按愛心；愛心永久累積，只有畫的主人看得到總數，
@@ -669,6 +669,11 @@ create table if not exists public.notifications (
 
 create index if not exists notifications_recipient_idx on public.notifications (recipient, created_at desc);
 
+-- 回覆通知直接帶著內容：body = 回覆的內容、parent_body = 被回覆的那則留言（各最多 500 字）。
+-- 這樣貼文過期、留言被藏起來之後，通知裡仍然看得到內容。
+alter table public.notifications add column if not exists body text;
+alter table public.notifications add column if not exists parent_body text;
+
 alter table public.notifications enable row level security;
 
 drop policy if exists "notifications: read own" on public.notifications;
@@ -699,14 +704,15 @@ set search_path = ''
 as $$
 declare
   parent_author uuid;
+  parent_text   text;
 begin
   if new.reply_to is null then
     return new;
   end if;
-  select c.author into parent_author from public.drawing_comments c where c.id = new.reply_to;
+  select c.author, c.body into parent_author, parent_text from public.drawing_comments c where c.id = new.reply_to;
   if parent_author is not null and parent_author <> new.author then
-    insert into public.notifications (recipient, actor, kind, drawing_id, comment_id)
-    values (parent_author, new.author, 'reply', new.drawing_id, new.id);
+    insert into public.notifications (recipient, actor, kind, drawing_id, comment_id, body, parent_body)
+    values (parent_author, new.author, 'reply', new.drawing_id, new.id, left(new.body, 500), left(parent_text, 500));
   end if;
   return new;
 end;
@@ -718,6 +724,14 @@ drop trigger if exists drawing_comments_notify on public.drawing_comments;
 create trigger drawing_comments_notify
   after insert on public.drawing_comments
   for each row execute function public.notify_comment_reply();
+
+-- 補上舊的回覆通知的內容（可重複執行：只補還沒有內容的；留言已被刪除的就維持空白）
+update public.notifications n
+   set body = left(c.body, 500),
+       parent_body = left(p.body, 500)
+  from public.drawing_comments c
+  left join public.drawing_comments p on p.id = c.reply_to
+ where n.kind = 'reply' and n.body is null and c.id = n.comment_id;
 
 -- 戳好友的紀錄：只用來做頻率限制（收件人刪掉通知也不影響）。沒有任何人（除了函式）能讀寫。
 create table if not exists public.poke_log (
